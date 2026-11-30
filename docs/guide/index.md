@@ -12,4 +12,4 @@ ojo has three commands, one per **target** type. Each command can run one or mor
 | [Code Quality](scanner/quality.md) | ✅ (same six languages) | ❌ | ❌ |
 | [SBOM](sbom.md) output | ✅ | ✅ | ✅ (conversion) |
 
-Every scan produces the same two things: a list of `Finding`s (vulnerable packages) and a list of `Issue`s (everything else — secrets, misconfigurations, SAST hits, code-quality smells). See [Configuration](configuration.md) for how to choose which scanners run and what output format you get.
+Every scan produces the same two things: a list of `Finding`s (vulnerable packages) and a list of `Issue`s (everything else — secrets, misconfigurations, SAST hits, code-quality smells). See [Configuration](configuration.md) for how to choose which scanners run and what output format you get, and [CI Setup](ci.md) for running ojo in a pipeline.
