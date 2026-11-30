@@ -92,7 +92,8 @@ import (
 
 func handler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, r.URL.Query().Get("next"), http.StatusFound)
-	http.Redirect(w, r, fmt.Sprintf("/go/%s", "x"), http.StatusFound)
+	http.Redirect(w, r, fmt.Sprintf("https://%s/x", r.FormValue("host")), http.StatusFound)
+	http.Redirect(w, r, fmt.Sprintf("/go/%s", r.FormValue("id")), http.StatusFound)
 	http.Redirect(w, r, "/safe", http.StatusFound)
 
 	w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -118,7 +119,7 @@ func TestScanFindsNewGoRules(t *testing.T) {
 		counts[i.RuleID]++
 	}
 	if counts["go-open-redirect"] != 2 {
-		t.Errorf("expected 2 go-open-redirect issues (request-derived + Sprintf-built target), got %d: %+v", counts["go-open-redirect"], issues)
+		t.Errorf("expected 2 go-open-redirect issues (request-derived + Sprintf with a request host; a fixed /go/ path is not open), got %d: %+v", counts["go-open-redirect"], issues)
 	}
 	if counts["go-cors-wildcard"] != 1 {
 		t.Errorf("expected 1 go-cors-wildcard issue, got %d: %+v", counts["go-cors-wildcard"], issues)

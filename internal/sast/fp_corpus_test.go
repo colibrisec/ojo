@@ -249,7 +249,7 @@ func run(r *http.Request) {
 		source: "triaged false positive",
 		file:   "handlers/oidc_handler.go",
 		rule:   "go-open-redirect",
-		want:   "known",
+		want:   "none",
 		code: `package handlers
 
 import "net/http"
@@ -258,6 +258,54 @@ type H struct{ ui string }
 
 func (h *H) Callback(w http.ResponseWriter, r *http.Request, xcode string) {
 	http.Redirect(w, r, h.ui+"?code="+xcode, http.StatusFound)
+}
+`,
+	},
+	{
+		name:   "go redirect to a request-chosen host still fires",
+		source: "twin",
+		file:   "handlers/oidc_handler.go",
+		rule:   "go-open-redirect",
+		want:   "fire",
+		code: `package handlers
+
+import "net/http"
+
+func Callback(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "https://"+r.FormValue("host")+"/done", http.StatusFound)
+}
+`,
+	},
+	{
+		name:   "go redirect to a fixed origin with a request path",
+		source: "redirect policy",
+		file:   "handlers/oidc_handler.go",
+		rule:   "go-open-redirect",
+		want:   "none",
+		code: `package handlers
+
+import "net/http"
+
+type H struct{ ui string }
+
+func (h *H) Next(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, h.ui+"?next="+r.FormValue("next"), http.StatusFound)
+	http.Redirect(w, r, "/app/"+r.FormValue("page"), http.StatusFound)
+}
+`,
+	},
+	{
+		name:   "go redirect where request input can make //host",
+		source: "twin",
+		file:   "handlers/oidc_handler.go",
+		rule:   "go-open-redirect",
+		want:   "fire",
+		code: `package handlers
+
+import "net/http"
+
+func Next(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/"+r.FormValue("page"), http.StatusFound)
 }
 `,
 	},

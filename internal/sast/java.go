@@ -352,12 +352,12 @@ func checkJavaOpenRedirect(root *gts.Node, src []byte, path string) []model.Issu
 	for _, m := range javaSendRedirectQuery.ExecuteNode(root, javaLang, src) {
 		caps := javaCapMap(m)
 		arg := caps["arg"]
-		if !javaIsDynamicString(arg, src) && !javaTaintedArg(arg, src) {
+		if !redirectOpen(javaURL.pieces(arg, src, 0)) {
 			continue
 		}
 		issues = append(issues, javaIssueAt("java-open-redirect", "MEDIUM", path,
 			"Redirect target built from request data",
-			"sendRedirect(...) argument is derived from request input (directly, or through a local variable) or built via `+` concatenation rather than a literal/allowlisted URL",
+			"sendRedirect(...)"+redirectOpenMessage,
 			caps["call"]))
 	}
 	return issues
