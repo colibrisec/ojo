@@ -290,11 +290,11 @@ func checkRubyOpenRedirect(root *gts.Node, src []byte, path string) []model.Issu
 	for _, m := range rubyRedirectToQuery.ExecuteNode(root, rubyLang, src) {
 		caps := rubyCapMap(m)
 		arg := caps["arg"]
-		if !rubyIsDynamicString(arg, src) && !rubyTaintedArg(arg, src) {
+		if !redirectOpen(rubyURL.pieces(arg, src, 0)) {
 			continue
 		}
 		issues = append(issues, rubyIssueAt("ruby-open-redirect", "MEDIUM", path,
-			"Redirect target built from request data", "redirect_to(...) argument is derived from params/request input (directly, or through a local variable) rather than a literal/allowlisted URL",
+			"Redirect target built from request data", "redirect_to(...)"+redirectOpenMessage,
 			caps["call"]))
 	}
 	return issues

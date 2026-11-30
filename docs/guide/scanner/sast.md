@@ -22,6 +22,7 @@ These apply to every language. Each one comes from a triaged false positive, and
   - **No finding:** nothing in the URL is request-derived. Building a URL from constants and config isn't reported just because it's built at runtime.
 
   Go, JS/TS, Python, PHP, Ruby and Java all split concatenation and interpolated strings. Go also splits `fmt.Sprintf`, and Python splits `"..." % args` (positional and `%(name)s`) and `"...".format(...)` (`{}`, `{0}`, `{name}`) on a string literal. A placeholder that can't be matched to an argument, such as one filled from `**kwargs`, counts as request-derived if any argument is.
+- **`*-open-redirect` requires request taint and fires only when input can choose where the redirect goes.** The target is split the same way as SSRF URLs. It fires when request input supplies the whole target, the scheme or host (`"https://" + host`, `"https://example.com" + input`), or follows a bare `/`, since `"/" + "/evil.com"` is `//evil.com`. A fixed origin (`scheme://host/`, a configured base such as `h.ui`) or a relative path with a fixed first segment (`/app/` + input, `login?next=` + input) stays on this site, so it isn't reported. Neither is a target built only from constants and config.
 - **Unreachable code ignores comments.** A comment after a `return` isn't a statement. tree-sitter-python also attaches a comment indented under an early `return` to that block.
 - **`py-empty-exception-handler` only flags bare `except:` and `except Exception`/`BaseException`.** A narrowly typed `except ImportError: pass` is deliberate. This matches Bandit's B110 default.
 - **`js-react-dangerously-set-innerhtml` skips sanitized values.** It doesn't report an `__html` value that is a `DOMPurify.sanitize(...)`/`sanitize(...)`/`sanitizeHtml(...)` call, or a local variable assigned from one.
@@ -78,7 +79,7 @@ Other languages are still out of scope — revisit per-language the same way Pyt
 | `go-discarded-auth-error` | HIGH | An auth-relevant call (`.Verify(`, `.Authenticate(`, `bcrypt.CompareHashAndPassword`) used as a bare statement, discarding its error return |
 | `go-tls-insecure-skip-verify` | HIGH | `tls.Config{InsecureSkipVerify: true}` |
 | `go-permissive-file-mode` | MEDIUM | `os.OpenFile`/`os.MkdirAll`/`os.Chmod` called with mode `0777`/`0666` |
-| `go-open-redirect` | MEDIUM | `http.Redirect(...)` with a target built from `r`/`req`/`request` (directly, or through a local variable — intraprocedural taint tracking) or via `fmt.Sprintf`/concatenation |
+| `go-open-redirect` | MEDIUM | `http.Redirect(...)` where request input (directly, or through a local variable) can choose the destination: the whole target, its scheme/host, or a path after a bare `/` |
 | `go-jwt-none-algorithm` | HIGH | `jwt.SigningMethodNone` used at all |
 | `go-cors-wildcard` | MEDIUM | `Header().Set("Access-Control-Allow-Origin", "*")` |
 | `go-insecure-cookie` | MEDIUM | `http.Cookie{Secure: false}` or `{HttpOnly: false}`; or `{SameSite: http.SameSiteNoneMode}` set without `Secure: true` in the same literal |
@@ -105,7 +106,7 @@ Other languages are still out of scope — revisit per-language the same way Pyt
 | `py-tls-verify-disabled` | HIGH | `requests.*(..., verify=False)` or `ssl._create_unverified_context()` |
 | `py-flask-debug-enabled` | MEDIUM | `app.run(..., debug=True)` in a file that imports `flask` |
 | `py-jinja2-autoescape-disabled` | MEDIUM | `Environment(..., autoescape=False)` in a file that imports `jinja2` |
-| `py-open-redirect` | MEDIUM | Flask `redirect(...)` with a target built from `request` (directly, or through a local variable — taint tracking) or via f-string/%/concatenation/`.format`, in a file that imports `flask` |
+| `py-open-redirect` | MEDIUM | Flask `redirect(...)` where `request` input can choose the destination (same split as `go-open-redirect`), in a file that imports `flask` |
 | `py-jwt-verify-disabled` | HIGH | `jwt.decode(..., verify=False)` |
 | `py-cors-wildcard` | MEDIUM | `response.headers['Access-Control-Allow-Origin'] = '*'` |
 | `py-insecure-cookie` | MEDIUM | `set_cookie(..., secure=False)` or `httponly=False` |
@@ -138,7 +139,7 @@ Applies to `.js`/`.jsx`/`.mjs`/`.cjs` (javascript grammar), `.ts`/`.mts`/`.cts` 
 | `js-tls-verify-disabled` | HIGH | An object literal with `rejectUnauthorized: false` |
 | `js-dom-xss-innerhtml` | MEDIUM | `.innerHTML = ...` assigned a non-literal value |
 | `js-react-dangerously-set-innerhtml` | MEDIUM | `dangerouslySetInnerHTML` used at all (js/tsx only) |
-| `js-open-redirect` | MEDIUM | `res.redirect(...)` with a target built from `req`/`request` (directly, or through a local variable — taint tracking) or from template-literal interpolation/concatenation |
+| `js-open-redirect` | MEDIUM | `res.redirect(...)` where `req`/`request` input can choose the destination (same split as `go-open-redirect`) |
 | `js-jwt-none-algorithm` | HIGH | An object literal with `algorithm: 'none'` |
 | `js-yaml-unsafe-load` | MEDIUM | `yaml.load(...)`/`YAML.load(...)` with no `schema:` option (js-yaml pre-v4 defaults to a schema that can construct arbitrary types) |
 | `js-cors-wildcard` | MEDIUM | `res.setHeader('Access-Control-Allow-Origin', '*')` (also matches a plain `.header(...)` call of the same shape) |
@@ -168,7 +169,7 @@ Applies to `.js`/`.jsx`/`.mjs`/`.cjs` (javascript grammar), `.ts`/`.mts`/`.cts` 
 | `php-tls-verify-disabled` | HIGH | An array literal with `'verify_peer'`/`'verify_peer_name' => false`, or `curl_setopt(..., CURLOPT_SSL_VERIFYPEER`/`CURLOPT_SSL_VERIFYHOST, false)` |
 | `php-lfi-include` | HIGH | `include`/`include_once`/`require`/`require_once` with a non-literal path |
 | `php-preg-replace-eval-modifier` | HIGH | `preg_replace(...)` whose pattern uses the `/e` modifier (evaluates the replacement as PHP code) |
-| `php-open-redirect` | MEDIUM | `header("Location: " . $value)` where the value is built via concatenation/interpolation instead of a literal |
+| `php-open-redirect` | MEDIUM | `header("Location: ...")` where superglobal input can choose the destination (same split as `go-open-redirect`) |
 | `php-jwt-none-algorithm` | HIGH | An array literal with `'alg' => 'none'` |
 | `php-cors-wildcard` | MEDIUM | `header("Access-Control-Allow-Origin: *")` |
 | `php-insecure-cookie` | MEDIUM | An array literal with `'secure' => false` or `'httponly' => false` (the PHP 7.3+ `setcookie(..., array $options)` form) |
@@ -197,7 +198,7 @@ Applies to `.js`/`.jsx`/`.mjs`/`.cjs` (javascript grammar), `.ts`/`.mts`/`.cts` 
 | `ruby-insecure-random-for-secrets` | INFO | `Kernel#rand` used inside a method whose name suggests it generates a token/session/secret |
 | `ruby-tls-verify-disabled` | HIGH | `OpenSSL::SSL::VERIFY_NONE` used anywhere |
 | `ruby-mass-assignment` | MEDIUM | `params.permit!` (bypasses Rails strong parameters entirely) |
-| `ruby-open-redirect` | MEDIUM | `redirect_to(...)` with a target built from `params`/`request` (directly, or through a local variable — taint tracking) or from string interpolation/concatenation |
+| `ruby-open-redirect` | MEDIUM | `redirect_to(...)` where `params`/`request` input can choose the destination (same split as `go-open-redirect`) |
 | `ruby-jwt-none-algorithm` | HIGH | `alg: 'none'` in a hash literal, or `JWT.encode(..., 'none')` |
 | `ruby-cors-wildcard` | MEDIUM | `headers['Access-Control-Allow-Origin'] = '*'` |
 | `ruby-insecure-cookie` | MEDIUM | A hash literal with `secure: false` or `httponly: false` |
@@ -225,7 +226,7 @@ Applies to `.js`/`.jsx`/`.mjs`/`.cjs` (javascript grammar), `.ts`/`.mts`/`.cts` 
 | `java-insecure-random-for-secrets` | INFO | `new Random()` used inside a method whose name suggests it generates a token/session/secret |
 | `java-tls-trust-manager-bypass` | HIGH | A custom `X509TrustManager`/`HostnameVerifier` implementation |
 | `java-xxe` | HIGH | `DocumentBuilderFactory`/`SAXParserFactory`/`XMLInputFactory` `.newInstance()` called at all (vulnerable to XXE unless explicitly hardened) |
-| `java-open-redirect` | MEDIUM | `response.sendRedirect(...)` with a target built from `request`/`req` (directly, or through a local variable — taint tracking) or via `+` concatenation |
+| `java-open-redirect` | MEDIUM | `response.sendRedirect(...)` where `request`/`req` input can choose the destination (same split as `go-open-redirect`) |
 | `java-cors-wildcard` | MEDIUM | `response.setHeader("Access-Control-Allow-Origin", "*")` (also matches `addHeader`) |
 | `java-insecure-cookie` | MEDIUM | `cookie.setSecure(false)` or `cookie.setHttpOnly(false)` |
 | `java-path-traversal` | HIGH | `new File(...)`/`FileInputStream(...)`/`FileReader(...)` with a path built from `request`/`req` (directly, or through a local variable — taint tracking) or via `+` concatenation |
