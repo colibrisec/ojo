@@ -1,6 +1,6 @@
 # ojo: planned work
 
-Engineering backlog for expanding scanner functionality, in suggested build order. Excludes `--exit-code`/severity thresholds (handled at the CI/Actions layer, not in ojo) and rpm image support (owned separately).
+Engineering backlog for expanding scanner functionality, in suggested build order. Excludes rpm image support (owned separately). Severity thresholds shipped as `--fail-on`.
 
 Each item lists the approach, files touched, new dependencies (if any), and open decisions that need a call before starting. This is a plan, not a commitment to a timeline.
 
@@ -189,7 +189,7 @@ Four separate gaps, requested together, sequenced because each is independently 
 
 - `model.Vulnerability` gained `KEV bool`/`KEVDateAdded string` (`json:"kev,omitempty"`/`"kevDateAdded,omitempty"` — free in `-f json`). `kev.Annotate` matches by ID or any alias, since OSV's preferred ID isn't always the CVE ID KEV keys on.
 - Surfaced in `table` (`[KEV: exploited in the wild]` marker on the vulnerability ID cell) and `sarif` (a `properties.kev`/`properties.kevDateAdded` bag on the result — deliberately doesn't change SARIF `level`, so KEV stays additive context rather than an implicit severity override). **Not wired into `-g/--gitlab`** — no natural column in the GitLab dependency-scanning schema for this; noted as a gap, not silently forced in.
-- Decided (not deferred): purely annotates, never affects exit code — consistent with `--exit-code`/severity-threshold being explicitly out of scope for ojo itself (see this file's header).
+- Decided (not deferred): purely annotates, never affects exit code — `--fail-on` thresholds go by severity, not KEV status.
 - Verified end-to-end against the live CISA feed and live OSV, not just unit-tested: a `pom.xml` pinning `log4j-core:2.14.1` correctly flags both CVE-2021-44228 (Log4Shell) and CVE-2021-45046 as KEV while leaving the non-KEV CVEs on the same package untouched.
 - Tests: `internal/kev/kev_test.go` (fetch+cache, fresh-cache-skips-fetch, stale-cache-fallback, no-cache-and-fetch-fails-is-an-error, alias matching, ransomware-flag parsing).
 
