@@ -41,8 +41,11 @@ type SignaturePolicy struct {
 	Issuer, IssuerRegexp     string
 	// Note receives informational lines (who signed, what was checked).
 	Note func(string)
-	// trustedRoot overrides the Sigstore public-good root (tests).
+	// trustedRoot overrides the Sigstore public-good root, and noSCT drops
+	// the certificate transparency requirement (tests: a virtual Sigstore
+	// issues certificates without SCTs).
 	trustedRoot root.TrustedMaterial
+	noSCT       bool
 }
 
 func (p SignaturePolicy) pinned() bool {
@@ -226,7 +229,7 @@ func (v *sigVerifier) verify(t signedThing, digests []v1.Hash, pinned bool) (*ve
 	default:
 		return nil, errors.New(t.source + ": keyless signature without a transparency log entry")
 	}
-	if !v.keyed {
+	if !v.keyed && !v.pol.noSCT {
 		vopts = append(vopts, verify.WithSignedCertificateTimestamps(1))
 	}
 	verifier, err := verify.NewVerifier(v.material, vopts...)

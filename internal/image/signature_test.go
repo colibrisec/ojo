@@ -26,7 +26,10 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/static"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
+	"github.com/sigstore/sigstore-go/pkg/testing/ca"
+	"github.com/sigstore/sigstore-go/pkg/tlog"
 )
 
 type sigFixture struct {
@@ -229,4 +232,206 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// cosignAnnotations turns a virtual-Sigstore entity into the annotations
+// cosign writes on a legacy .sig/.att layer.
+func cosignAnnotations(t *testing.T, vs *ca.VirtualSigstore, ent *ca.TestEntity, withSig bool) map[string]string {
+	t.Helper()
+	vc, err := ent.VerificationContent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := vc.(*bundle.Certificate).Certificate()
+	ann := map[string]string{cosignCertAnnotation: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))}
+	if withSig {
+		sc, _ := ent.SignatureContent()
+		ann[cosignSigAnnotation] = base64.StdEncoding.EncodeToString(sc.Signature())
+	}
+	entries, _ := ent.TlogEntries()
+	if len(entries) == 1 {
+		e := entries[0]
+		body, ok := e.Body().(string) // base64 of the canonicalized entry
+		if !ok {
+			t.Fatalf("unexpected tlog body %T", e.Body())
+		}
+		logID, _ := vs.RekorLogID()
+		payload := tlog.RekorPayload{Body: body, IntegratedTime: e.IntegratedTime().Unix(), LogIndex: e.LogIndex(), LogID: logID}
+		set, err := vs.RekorSignPayload(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(map[string]any{"SignedEntryTimestamp": base64.StdEncoding.EncodeToString(set), "Payload": payload})
+		ann[cosignBundleAnnotation] = string(b)
+	}
+	return ann
+}
+
+func TestSignatureKeyless(t *testing.T) {
+	vs, err := ca.NewVirtualSigstore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newSigFixture(t)
+	payload := f.simpleSigning(f.digest.String())
+	ent, err := vs.Sign("release@example.com", "https://issuer.example", payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pushLegacy(".sig", payload, "application/vnd.dev.cosign.simplesigning.v1+json", cosignAnnotations(t, vs, ent, true))
+
+	scan := func(pol SignaturePolicy) ([]string, []string) {
+		var notes []string
+		pol.Note = func(s string) { notes = append(notes, s) }
+		pol.noSCT = true
+		res, err := Scan(context.Background(), f.repo.Tag("latest").String(), Options{Signatures: withRoot{pol, vs}.policy()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, i := range res.Issues {
+			got = append(got, i.RuleID)
+			if i.RuleID == "image-signer-mismatch" && !strings.Contains(i.Message, "release@example.com") {
+				t.Errorf("mismatch should name the actual signer: %q", i.Message)
+			}
+		}
+		sort.Strings(got)
+		return got, notes
+	}
+
+	got, notes := scan(SignaturePolicy{})
+	if strings.Join(got, ",") != "image-no-provenance" || len(notes) != 1 || !strings.Contains(notes[0], "signed by release@example.com, issuer https://issuer.example") {
+		t.Errorf("unpinned: got %v, notes %v", got, notes)
+	}
+	if got, _ := scan(SignaturePolicy{Identity: "release@example.com", Issuer: "https://issuer.example"}); strings.Join(got, ",") != "image-no-provenance" {
+		t.Errorf("pinned to the signer: got %v", got)
+	}
+	if got, _ := scan(SignaturePolicy{IdentityRegexp: "^ci@", Issuer: "https://issuer.example"}); strings.Join(got, ",") != "image-no-provenance,image-signer-mismatch" {
+		t.Errorf("pinned to someone else: got %v", got)
+	}
+
+	// Keyless provenance in a legacy .att layer.
+	stmt, _ := json.Marshal(map[string]any{
+		"_type":         "https://in-toto.io/Statement/v1",
+		"subject":       []map[string]any{{"name": "app", "digest": map[string]string{"sha256": f.digest.Hex}}},
+		"predicateType": "https://slsa.dev/provenance/v1",
+		"predicate":     map[string]any{},
+	})
+	att, err := vs.Attest("release@example.com", "https://issuer.example", stmt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, _ := att.SignatureContent()
+	env, _ := json.Marshal(sc.EnvelopeContent().RawEnvelope())
+	f.pushLegacy(".att", env, "application/vnd.dsse.envelope.v1+json", cosignAnnotations(t, vs, att, false))
+	if got, notes := scan(SignaturePolicy{}); len(got) != 0 || len(notes) != 2 {
+		t.Errorf("signed with provenance: got %v, notes %v", got, notes)
+	}
+}
+
+func TestKeylessSignatureWithoutLogEntry(t *testing.T) {
+	vs, err := ca.NewVirtualSigstore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newSigFixture(t)
+	payload := f.simpleSigning(f.digest.String())
+	ent, err := vs.Sign("release@example.com", "https://issuer.example", payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ann := cosignAnnotations(t, vs, ent, true)
+	delete(ann, cosignBundleAnnotation)
+	f.pushLegacy(".sig", payload, "application/vnd.dev.cosign.simplesigning.v1+json", ann)
+	res, err := Scan(context.Background(), f.repo.Tag("latest").String(), Options{Signatures: withRoot{SignaturePolicy{noSCT: true}, vs}.policy()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, i := range res.Issues {
+		if i.RuleID == "image-signature-invalid" && strings.Contains(i.Message, "without a transparency log entry") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("want image-signature-invalid for a keyless signature with no log entry, got %+v", res.Issues)
+	}
+}
+
+func TestSignatureReferrerAttestation(t *testing.T) {
+	f := newSigFixture(t)
+	env := f.provenanceEnvelope()
+	var e struct {
+		PayloadType string `json:"payloadType"`
+		Payload     string `json:"payload"`
+		Signatures  []struct {
+			Sig string `json:"sig"`
+		} `json:"signatures"`
+	}
+	json.Unmarshal(env, &e)
+	bundleJSON := fmt.Sprintf(`{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{"publicKey":{"hint":""}},"dsseEnvelope":{"payload":"%s","payloadType":"%s","signatures":[{"sig":"%s"}]}}`, e.Payload, e.PayloadType, e.Signatures[0].Sig)
+	f.pushReferrer(bundleJSON)
+	payload := f.simpleSigning(f.digest.String())
+	f.pushLegacy(".sig", payload, "application/vnd.dev.cosign.simplesigning.v1+json",
+		map[string]string{cosignSigAnnotation: base64.StdEncoding.EncodeToString(f.sign(payload))})
+	if got := f.scan(SignaturePolicy{KeyPEM: f.pubPEM}); len(got) != 0 {
+		t.Errorf("signature plus referrer provenance: got %v", got)
+	}
+}
+
+func (f *sigFixture) pushReferrer(bundleJSON string) {
+	f.t.Helper()
+	art, err := mutate.Append(empty.Image, mutate.Addendum{Layer: static.NewLayer([]byte(bundleJSON), "application/vnd.dev.sigstore.bundle.v0.3+json")})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	art = mutate.ConfigMediaType(art, "application/vnd.dev.sigstore.bundle.v0.3+json")
+	desc, err := remote.Head(f.repo.Tag("latest"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	withSubject := mutate.Subject(art, *desc).(v1.Image)
+	d, _ := withSubject.Digest()
+	if err := remote.Write(f.repo.Digest(d.String()), withSubject); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+type withRoot struct {
+	pol SignaturePolicy
+	tr  root.TrustedMaterial
+}
+
+func (w withRoot) policy() *SignaturePolicy {
+	w.pol.trustedRoot = w.tr
+	return &w.pol
+}
+
+func TestSignatureHelpers(t *testing.T) {
+	if (SignaturePolicy{}).pinned() || !(SignaturePolicy{IssuerRegexp: "x"}).pinned() {
+		t.Error("pinned()")
+	}
+	if payloadDigest([]byte("not json")) != "" {
+		t.Error("payloadDigest on bad JSON")
+	}
+	if _, err := newSigVerifier(SignaturePolicy{KeyPEM: []byte("not a key"), trustedRoot: root.TrustedMaterialCollection{}}); err == nil {
+		t.Error("expected an error for an unreadable key")
+	}
+	for _, b := range []map[string]string{
+		{cosignSigAnnotation: "!!", cosignCertAnnotation: ""},
+		{cosignSigAnnotation: "c2ln", cosignCertAnnotation: "not pem"},
+		{cosignSigAnnotation: "c2ln", cosignBundleAnnotation: "{"},
+		{cosignSigAnnotation: "c2ln", cosignBundleAnnotation: `{"SignedEntryTimestamp":"!!","Payload":{"body":""}}`},
+		{cosignSigAnnotation: "c2ln", cosignBundleAnnotation: `{"SignedEntryTimestamp":"","Payload":{"body":"!!"}}`},
+		{cosignSigAnnotation: "c2ln", cosignBundleAnnotation: `{"SignedEntryTimestamp":"","Payload":{"body":"","logID":"zz"}}`},
+	} {
+		if _, err := legacyBundle([]byte("{}"), b, false); err == nil {
+			t.Errorf("legacyBundle(%v): expected an error", b)
+		}
+	}
+	for _, env := range []string{"{", `{"payload":"!!"}`, `{"payload":"","signatures":[{"sig":"!!"}]}`} {
+		if _, err := legacyBundle([]byte(env), map[string]string{}, true); err == nil {
+			t.Errorf("legacyBundle(attestation %s): expected an error", env)
+		}
+	}
 }
