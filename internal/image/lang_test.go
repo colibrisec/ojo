@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http/httptest"
 	"os"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"testing"
@@ -123,20 +124,43 @@ func TestGoBinaryPackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stdlib, registryDep bool
+	// The binary's own build info is the oracle: go test doesn't always
+	// record module dependencies in test binaries.
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		t.Skip("no build info in the test binary")
+	}
+	want := map[string]bool{}
+	if v, ok := goToolchainVersion(bi.GoVersion); ok {
+		want["stdlib@"+v] = true
+	}
+	for _, d := range bi.Deps {
+		if d.Replace != nil {
+			d = d.Replace
+		}
+		if isGoRelease(d.Version) {
+			want[d.Path+"@"+trimV(d.Version)] = true
+		}
+	}
+	got := map[string]bool{}
 	for _, p := range pkgs {
 		if p.Ecosystem != model.EcosystemGo || p.Source != "app/server" {
 			t.Errorf("unexpected package %+v", p)
 		}
-		if p.Name == "stdlib" && p.Version != "" && p.Version[0] >= '0' && p.Version[0] <= '9' {
-			stdlib = true
-		}
-		if p.Name == "github.com/google/go-containerregistry" && !strings.HasPrefix(p.Version, "v") {
-			registryDep = true
+		got[p.Name+"@"+p.Version] = true
+	}
+	if !want["stdlib@"+strings.TrimPrefix(strings.Fields(bi.GoVersion)[0], "go")] {
+		t.Fatalf("test setup: no stdlib version in %q", bi.GoVersion)
+	}
+	for k := range want {
+		if !got[k] {
+			t.Errorf("missing %s", k)
 		}
 	}
-	if !stdlib || !registryDep {
-		t.Errorf("expected stdlib and go-containerregistry from build info, got %v", pkgKeys(pkgs))
+	for k := range got {
+		if !want[k] {
+			t.Errorf("unexpected %s", k)
+		}
 	}
 }
 
