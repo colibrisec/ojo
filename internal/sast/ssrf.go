@@ -193,11 +193,18 @@ type tsURLSplitter struct {
 	concatOp   map[string]bool // string-joining operators
 	strings    map[string]bool // string node types
 	ident      string          // identifier node type
+	// format splits a language-specific formatting call; ok is false when n isn't one.
+	format func(s tsURLSplitter, n *gts.Node, src []byte, depth int) (pieces []urlPiece, ok bool)
 }
 
 var tsStringLiteralParts = map[string]bool{"string_content": true, "string_fragment": true, "escape_sequence": true}
 
 func (s tsURLSplitter) pieces(n *gts.Node, src []byte, depth int) []urlPiece {
+	if s.format != nil {
+		if p, ok := s.format(s, n, src, depth); ok {
+			return p
+		}
+	}
 	t := n.Type(s.lang)
 	switch {
 	case strings.HasPrefix(t, "parenthesized"):
@@ -265,6 +272,7 @@ var (
 		lang: pyLang, boundary: pyFuncBoundary, assignInfo: pyAssignInfo, tainted: pyTaintedArg,
 		concat: map[string]bool{"binary_operator": true}, concatOp: map[string]bool{"+": true},
 		strings: map[string]bool{"string": true, "concatenated_string": true}, ident: "identifier",
+		format: pyFormatPieces,
 	}
 	phpURL = tsURLSplitter{
 		lang: phpLang, boundary: phpFuncBoundary, assignInfo: phpAssignInfo, tainted: phpTaintedArg,
@@ -290,4 +298,188 @@ func jsURLSplitter(lang *gts.Language) tsURLSplitter {
 		concat:  map[string]bool{"binary_expression": true}, concatOp: map[string]bool{"+": true},
 		strings: map[string]bool{"string": true, "template_string": true}, ident: "identifier",
 	}
+}
+
+var pyPercentVerb = regexp.MustCompile(`%(?:\(([^)]*)\))?[-#0 +]*(?:\*|\d+)?(?:\.(?:\*|\d+))?[hlL]?[a-zA-Z%]`)
+
+// pyFormatPieces splits "..." % args and "...".format(...) on a plain string
+// literal. Placeholders it can't match to an argument count as tainted if
+// any argument is.
+func pyFormatPieces(s tsURLSplitter, n *gts.Node, src []byte, depth int) ([]urlPiece, bool) {
+	switch n.Type(s.lang) {
+	case "binary_operator":
+		op := n.ChildByFieldName("operator", s.lang)
+		left, right := n.ChildByFieldName("left", s.lang), n.ChildByFieldName("right", s.lang)
+		if op == nil || op.Text(src) != "%" || left == nil || right == nil {
+			return nil, false
+		}
+		format, ok := pyPlainString(left, s.lang, src)
+		if !ok {
+			return nil, false
+		}
+		return pyPercentPieces(s, format, right, src, depth), true
+	case "call":
+		fn := n.ChildByFieldName("function", s.lang)
+		args := n.ChildByFieldName("arguments", s.lang)
+		if fn == nil || args == nil || fn.Type(s.lang) != "attribute" {
+			return nil, false
+		}
+		obj, attr := fn.ChildByFieldName("object", s.lang), fn.ChildByFieldName("attribute", s.lang)
+		if obj == nil || attr == nil || attr.Text(src) != "format" {
+			return nil, false
+		}
+		format, ok := pyPlainString(obj, s.lang, src)
+		if !ok {
+			return nil, false
+		}
+		return pyBracePieces(s, format, args, src, depth), true
+	}
+	return nil, false
+}
+
+// pyPlainString returns the text of a string literal with no interpolation.
+func pyPlainString(n *gts.Node, lang *gts.Language, src []byte) (string, bool) {
+	if n.Type(lang) != "string" {
+		return "", false
+	}
+	var b strings.Builder
+	for _, c := range n.Children() {
+		switch c.Type(lang) {
+		case "string_start", "string_end":
+		case "string_content", "escape_sequence":
+			b.WriteString(c.Text(src))
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
+}
+
+func pyAnyTainted(s tsURLSplitter, nodes []*gts.Node, src []byte) bool {
+	for _, a := range nodes {
+		if t := a.Type(s.lang); (t == "list_splat" || t == "dictionary_splat") && a.NamedChildCount() == 1 {
+			a = a.NamedChild(0)
+		}
+		if s.tainted(a, src) {
+			return true
+		}
+	}
+	return false
+}
+
+func pyPercentPieces(s tsURLSplitter, format string, right *gts.Node, src []byte, depth int) []urlPiece {
+	var positional []*gts.Node
+	named := map[string]*gts.Node{}
+	switch right.Type(s.lang) {
+	case "tuple":
+		for i := 0; i < right.NamedChildCount(); i++ {
+			positional = append(positional, right.NamedChild(i))
+		}
+	case "dictionary":
+		for i := 0; i < right.NamedChildCount(); i++ {
+			p := right.NamedChild(i)
+			k, v := p.ChildByFieldName("key", s.lang), p.ChildByFieldName("value", s.lang)
+			if p.Type(s.lang) != "pair" || k == nil || v == nil {
+				continue
+			}
+			if key, ok := pyPlainString(k, s.lang, src); ok {
+				named[key] = v
+			}
+		}
+	default:
+		positional = []*gts.Node{right}
+	}
+	unknown := urlPiece{tainted: s.tainted(right, src)}
+
+	var out []urlPiece
+	last := 0
+	for _, loc := range pyPercentVerb.FindAllStringSubmatchIndex(format, -1) {
+		out = append(out, urlPiece{lit: format[last:loc[0]], isLit: true})
+		last = loc[1]
+		switch {
+		case format[loc[1]-1] == '%' && loc[1]-loc[0] == 2:
+			out = append(out, urlPiece{lit: "%", isLit: true})
+		case loc[2] >= 0:
+			if v, ok := named[format[loc[2]:loc[3]]]; ok {
+				out = append(out, s.pieces(v, src, depth)...)
+			} else {
+				out = append(out, unknown)
+			}
+		case len(positional) > 0:
+			out = append(out, s.pieces(positional[0], src, depth)...)
+			positional = positional[1:]
+		default:
+			out = append(out, unknown)
+		}
+	}
+	return append(out, urlPiece{lit: format[last:], isLit: true})
+}
+
+func pyBracePieces(s tsURLSplitter, format string, args *gts.Node, src []byte, depth int) []urlPiece {
+	var positional, all []*gts.Node
+	named := map[string]*gts.Node{}
+	for i := 0; i < args.NamedChildCount(); i++ {
+		a := args.NamedChild(i)
+		all = append(all, a)
+		switch a.Type(s.lang) {
+		case "keyword_argument":
+			if k, v := a.ChildByFieldName("name", s.lang), a.ChildByFieldName("value", s.lang); k != nil && v != nil {
+				named[k.Text(src)] = v
+			}
+		case "list_splat", "dictionary_splat":
+		default:
+			positional = append(positional, a)
+		}
+	}
+	unknown := urlPiece{tainted: pyAnyTainted(s, all, src)}
+
+	var out []urlPiece
+	var lit strings.Builder
+	auto := 0
+	for i := 0; i < len(format); i++ {
+		c := format[i]
+		if (c == '{' || c == '}') && i+1 < len(format) && format[i+1] == c {
+			lit.WriteByte(c)
+			i++
+			continue
+		}
+		if c != '{' {
+			lit.WriteByte(c)
+			continue
+		}
+		end, nest := i+1, 1
+		for ; end < len(format) && nest > 0; end++ {
+			switch format[end] {
+			case '{':
+				nest++
+			case '}':
+				nest--
+			}
+		}
+		field := format[i+1 : end-1]
+		if j := strings.IndexAny(field, ".[!:"); j >= 0 {
+			field = field[:j]
+		}
+		out = append(out, urlPiece{lit: lit.String(), isLit: true})
+		lit.Reset()
+		var v *gts.Node
+		if field == "" {
+			field = strconv.Itoa(auto)
+			auto++
+		}
+		if idx, err := strconv.Atoi(field); err == nil {
+			if idx < len(positional) {
+				v = positional[idx]
+			}
+		} else {
+			v = named[field]
+		}
+		if v != nil {
+			out = append(out, s.pieces(v, src, depth)...)
+		} else {
+			out = append(out, unknown)
+		}
+		i = end - 1
+	}
+	return append(out, urlPiece{lit: lit.String(), isLit: true})
 }
