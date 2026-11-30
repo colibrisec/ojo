@@ -359,11 +359,11 @@ func checkJSOpenRedirect(root *gts.Node, lang *gts.Language, src []byte, path st
 	for _, m := range redirectCallQuery.forLang(lang).ExecuteNode(root, lang, src) {
 		caps := jsCapMap(m)
 		arg := caps["arg"]
-		if !jsIsDynamicString(arg, lang, src) && !jsTaintedArg(arg, lang, src) {
+		if !redirectOpen(jsURLSplitter(lang).pieces(arg, src, 0)) {
 			continue
 		}
 		issues = append(issues, jsIssueAt("js-open-redirect", "MEDIUM", path,
-			"Redirect target built from request data", "redirect(...) argument is derived from request input (directly, or through a local variable) rather than a literal/allowlisted URL",
+			"Redirect target built from request data", "redirect(...)"+redirectOpenMessage,
 			caps["call"]))
 	}
 	return issues

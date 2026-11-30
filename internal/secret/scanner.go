@@ -86,6 +86,9 @@ func Scan(root string, extraRules []Rule) ([]model.Issue, error) {
 				if isTestFile && looksLikePlaceholder(m) {
 					continue
 				}
+				if r.ID == "db-connection-string" && isDevDSN(line, path) {
+					continue
+				}
 				issues = append(issues, model.Issue{
 					Scanner:  "secret",
 					RuleID:   r.ID,

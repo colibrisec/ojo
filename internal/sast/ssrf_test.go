@@ -324,3 +324,52 @@ func TestSSRFSeveritySplit(t *testing.T) {
 		})
 	}
 }
+
+// TestRedirectSplit checks that *-open-redirect fires only when request
+// input can choose where the redirect goes.
+func TestRedirectSplit(t *testing.T) {
+	cases := []struct {
+		name, file, rule, code string
+		want                   bool
+	}{
+		{"go whole url", "a.go", "go-open-redirect", "package a\nimport \"net/http\"\nfunc f(w http.ResponseWriter, r *http.Request) {\n\thttp.Redirect(w, r, r.FormValue(\"next\"), 302)\n}\n", true},
+		{"go fixed path", "a.go", "go-open-redirect", "package a\nimport \"net/http\"\nfunc f(w http.ResponseWriter, r *http.Request) {\n\thttp.Redirect(w, r, \"/app/\"+r.FormValue(\"p\"), 302)\n}\n", false},
+		{"go host not closed", "a.go", "go-open-redirect", "package a\nimport \"net/http\"\nfunc f(w http.ResponseWriter, r *http.Request) {\n\thttp.Redirect(w, r, \"https://example.com\"+r.FormValue(\"p\"), 302)\n}\n", true},
+		{"go config only", "a.go", "go-open-redirect", "package a\nimport \"net/http\"\ntype H struct{ ui string }\nfunc (h *H) f(w http.ResponseWriter, r *http.Request, code string) {\n\thttp.Redirect(w, r, h.ui+\"?code=\"+code, 302)\n}\n", false},
+		{"py whole url", "a.py", "py-open-redirect", "from flask import redirect, request\ndef f():\n    return redirect(request.args['next'])\n", true},
+		{"py fixed path", "a.py", "py-open-redirect", "from flask import redirect, request\ndef f():\n    return redirect('/app/' + request.args['p'])\n", false},
+		{"py slash only", "a.py", "py-open-redirect", "from flask import redirect, request\ndef f():\n    return redirect('/' + request.args['p'])\n", true},
+		{"py no taint", "a.py", "py-open-redirect", "from flask import redirect\ndef f(page):\n    return redirect(f'/app/{page}')\n", false},
+		{"js whole url", "a.js", "js-open-redirect", "app.get('/x', (req, res) => {\n  res.redirect(req.query.next);\n});\n", true},
+		{"js fixed origin", "a.js", "js-open-redirect", "app.get('/x', (req, res) => {\n  res.redirect(`https://app.example.com/${req.query.p}`);\n});\n", false},
+		{"js relative ref", "a.js", "js-open-redirect", "app.get('/x', (req, res) => {\n  res.redirect('login?next=' + encodeURIComponent(req.query.next));\n});\n", false},
+		{"php whole url", "a.php", "php-open-redirect", "<?php\nheader(\"Location: \" . $_GET['next']);\n", true},
+		{"php fixed path", "a.php", "php-open-redirect", "<?php\nheader(\"Location: /app/\" . $_GET['p']);\n", false},
+		{"php no taint", "a.php", "php-open-redirect", "<?php\nfunction f($p) {\n  header(\"Location: \" . $p);\n}\n", false},
+		{"ruby whole url", "a.rb", "ruby-open-redirect", "def f\n  redirect_to params[:next]\nend\n", true},
+		{"ruby fixed path", "a.rb", "ruby-open-redirect", "def f\n  redirect_to \"/app/#{params[:p]}\"\nend\n", false},
+		{"java whole url", "A.java", "java-open-redirect", "import javax.servlet.http.*;\nclass A {\n  void f(HttpServletRequest request, HttpServletResponse response) throws Exception {\n    response.sendRedirect(request.getParameter(\"next\"));\n  }\n}\n", true},
+		{"java fixed path", "A.java", "java-open-redirect", "import javax.servlet.http.*;\nclass A {\n  void f(HttpServletRequest request, HttpServletResponse response) throws Exception {\n    response.sendRedirect(\"/app/\" + request.getParameter(\"p\"));\n  }\n}\n", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, c.file), []byte(c.code), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			issues, err := Scan(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := 0
+			for _, i := range issues {
+				if i.RuleID == c.rule {
+					got++
+				}
+			}
+			if c.want && got != 1 || !c.want && got != 0 {
+				t.Errorf("want fire=%v for %s, got %d findings", c.want, c.rule, got)
+			}
+		})
+	}
+}

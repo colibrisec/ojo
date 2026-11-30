@@ -20,6 +20,10 @@ Matched by exact filename (case-insensitive): `Dockerfile`, `.npmrc`, `.pypirc`,
 
 Files are also skipped if they're binary (null byte in the first 512 bytes) or larger than 5MB.
 
+## Local development database URLs
+
+`db-connection-string` skips a connection string whose password is a variable reference (`${DB_PASSWORD}`, `{{ .pw }}`, `%(pw)s`, `<password>`), and one that is plainly a local throwaway: the host is `localhost`, a loopback address or `host.docker.internal`, or a single-label service name such as `db` in a compose file, CI workflow, Markdown doc or `.example`/`.sample` file (in a Kubernetes or other deployment manifest that name is a production service, so it doesn't count), **and** the password equals the username or database name, or is a common default (`postgres`, `password`, `test`, `root`, `admin`, ...). Both conditions are required, so a strong password on `localhost`, or `root:root` on a routable host, is still reported. See `internal/secret/devdsn.go`.
+
 ## Test-file placeholder suppression
 
 A match is suppressed (not reported) when **both** of these hold:

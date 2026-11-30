@@ -387,6 +387,7 @@ func checkOpenRedirect(f *ast.File, fset *token.FileSet, path string) []model.Is
 	var issues []model.Issue
 	forEachGoFuncBody(f, func(body *ast.BlockStmt) {
 		env := goTaintEnv(body)
+		assigns := goLocalAssigns(body)
 		inspectWithinFunc(body, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -400,13 +401,12 @@ func checkOpenRedirect(f *ast.File, fset *token.FileSet, path string) []model.Is
 			if !ok || id.Name != pkg || sel.Sel.Name != "Redirect" || len(call.Args) < 3 {
 				return true
 			}
-			target := call.Args[2]
-			if !isDynamicString(target) && !goExprTainted(target, env) {
+			if !redirectOpen(goURLPieces(call.Args[2], env, assigns, 0)) {
 				return true
 			}
 			issues = append(issues, issueAt("go-open-redirect", "MEDIUM", path,
 				"Redirect target built from request data",
-				"http.Redirect target is derived from request input (directly or through a local variable) or built via Sprintf/concatenation rather than a literal/allowlisted URL",
+				"http.Redirect"+redirectOpenMessage,
 				fset, call.Pos()))
 			return true
 		})

@@ -291,3 +291,66 @@ func jsURLSplitter(lang *gts.Language) tsURLSplitter {
 		strings: map[string]bool{"string": true, "template_string": true}, ident: "identifier",
 	}
 }
+
+// redirectOpen reports whether request input can choose where a redirect
+// goes: its scheme or host, or a path that becomes //host. A fixed origin
+// (scheme://host/, a configured base, or a relative path with at least one
+// fixed segment) with input only in the path or query is not open.
+func redirectOpen(pieces []urlPiece) bool {
+	first := -1
+	for i, p := range pieces {
+		if p.tainted {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return false
+	}
+	if first == 0 {
+		return true
+	}
+	var b strings.Builder
+	for _, p := range pieces[:first] {
+		if p.isLit {
+			b.WriteString(p.lit)
+		} else {
+			b.WriteString("X")
+		}
+	}
+	s := b.String()
+	if !pieces[0].isLit {
+		i := strings.Index(s, "://")
+		return i >= 0 && !strings.ContainsAny(s[i+3:], "/?#")
+	}
+	if s == "" {
+		return true
+	}
+	if fixedHostPrefix.MatchString(s) {
+		return false
+	}
+	if s[0] == '/' || s[0] == '\\' {
+		return len(s) < 2 || s[1] == '/' || s[1] == '\\'
+	}
+	// A relative reference ("login?next=") stays on this origin unless the
+	// literal opens a scheme first.
+	if i := strings.IndexAny(s, ":/?#"); i >= 0 && s[i] == ':' {
+		return true
+	}
+	return false
+}
+
+// stripLocationHeader drops a leading "Location:" from the first literal piece.
+func stripLocationHeader(pieces []urlPiece) []urlPiece {
+	if len(pieces) == 0 || !pieces[0].isLit {
+		return pieces
+	}
+	lit := strings.TrimLeft(pieces[0].lit, " \t")
+	if len(lit) >= 9 && strings.EqualFold(lit[:9], "location:") {
+		out := append([]urlPiece{{lit: strings.TrimLeft(lit[9:], " \t"), isLit: true}}, pieces[1:]...)
+		return out
+	}
+	return pieces
+}
+
+const redirectOpenMessage = " target comes from request input that can choose where the redirect goes (scheme, host, or a path that turns into //host); redirect to a relative path with a fixed first segment, or check the host against an allowlist"
