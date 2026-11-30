@@ -39,8 +39,8 @@ ojo is young. This page is the honest, unvarnished list of what it doesn't do ye
 
 ## Operations
 
-- **Config file (`.ojo.yaml`) covers `scanners`, `format`, quality thresholds, and the license policy only** — see [Configuration](guide/configuration.md#config-file-ojoyaml). No severity-threshold field yet (see below), and no hierarchical/per-directory config resolution — one file, looked up in the current directory only.
-- **No `--exit-code`/severity-threshold flag** — any finding at all produces exit code 1; there's no "only fail on HIGH and above."
+- **Config file (`.ojo.yaml`) covers `scanners`, `format`, `fail-on`, quality thresholds, and the license policy only** — see [Configuration](guide/configuration.md#config-file-ojoyaml). No hierarchical/per-directory config resolution — one file, looked up in the current directory only.
+- **One exit code for "findings" and "scan failed"** — both are `1`. `--fail-on` controls which severities count as findings.
 - **No full CI integration guides yet.** The pieces exist — `-f sarif` for GitHub code scanning (example step in [Configuration](guide/configuration.md#-f-format)), `-g` for GitLab's Security Dashboard ([CLI Reference](reference/cli.md#-g-gitlab)), and a [`colibrisec/ojo-action`](https://github.com/colibrisec/ojo-action) GitHub Action — but there isn't a written end-to-end tutorial.
 
 ---
