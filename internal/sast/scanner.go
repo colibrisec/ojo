@@ -3,11 +3,9 @@
 // no-cgo tree-sitter runtime — see docs/guide/scanner/sast.md for why cgo
 // was avoided) and its query engine.
 //
-// ponytail ceiling: pattern-matching over syntax only. No taint tracking, no
-// interprocedural analysis, no cross-file resolution — each rule is a
-// bespoke predicate/query, not a general query language. Expect false
-// positives on the "unsanitized input" rules; treat findings as candidates
-// for human triage, not proven vulnerabilities.
+// Rules are bespoke predicates/queries over syntax, with intraprocedural
+// taint tracking and a name-resolved cross-file call graph (program.go).
+// Treat findings as candidates for triage, not proven vulnerabilities.
 package sast
 
 import (
@@ -53,144 +51,161 @@ var rules = []rule{
 	{"go-empty-block", "LOW", checkEmptyBlock},
 }
 
-// Scan walks root, parses every .go file, and runs the rule set against each.
+// Scan walks root and runs every language's rule set against each source
+// file. Each file is summarized first so taint can follow calls across files
+// (see program.go), then parsed again for the rules, in walk order. Only one
+// parse tree is held at a time.
 func Scan(root string) ([]model.Issue, error) {
-	fset := token.NewFileSet()
-	var issues []model.Issue
+	type item struct {
+		path string
+		test bool
+		spec *tsLangSpec // nil for Go
+		lang *gts.Language
+	}
+	var items []item
+	mods := goModules{}
+	var goSums []goSummary
+	tsSums := map[*tsLangSpec][]tsSummary{}
 
 	err := walk.Walk(root, func(path string, d fs.DirEntry) error {
-		before := len(issues)
-		defer func() {
-			if isTestFile(relToRoot(root, path)) {
-				issues = append(issues[:before], dropTestExempt(issues[before:])...)
+		if filepath.Base(path) == "go.mod" {
+			if mod, ok := readGoModule(path); ok {
+				mods[mod] = filepath.Dir(path)
 			}
-		}()
-		switch {
-		case strings.HasSuffix(path, ".go"):
-			f, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
-			if err != nil {
-				return nil // ponytail: skip files that don't parse, don't fail the whole scan
-			}
-			issues = append(issues, runEnvSplit(func() []model.Issue {
-				goCurrentParamSeed = goComputeParamSeed(f)
-				var out []model.Issue
-				for _, r := range rules {
-					out = append(out, r.check(f, fset, path)...)
-				}
-				return out
-			})...)
-		case strings.HasSuffix(path, ".py"):
-			pyIssues, err := scanPythonFile(path)
-			if err != nil {
-				return nil // ponytail: skip files that don't parse, don't fail the whole scan
-			}
-			issues = append(issues, pyIssues...)
-		case strings.HasSuffix(path, ".php"):
-			phpIssues, err := scanPHPFile(path)
-			if err != nil {
-				return nil // ponytail: skip files that don't parse, don't fail the whole scan
-			}
-			issues = append(issues, phpIssues...)
-		case strings.HasSuffix(path, ".rb"):
-			rubyIssues, err := scanRubyFile(path)
-			if err != nil {
-				return nil // ponytail: skip files that don't parse, don't fail the whole scan
-			}
-			issues = append(issues, rubyIssues...)
-		case strings.HasSuffix(path, ".java"):
-			javaIssues, err := scanJavaFile(path)
-			if err != nil {
-				return nil // ponytail: skip files that don't parse, don't fail the whole scan
-			}
-			issues = append(issues, javaIssues...)
-		default:
-			if lang := jsLangForPath(path); lang != nil {
-				jsIssues, err := scanJSFile(path, lang)
-				if err != nil {
-					return nil // ponytail: skip files that don't parse, don't fail the whole scan
-				}
-				issues = append(issues, jsIssues...)
-			}
+			return nil
 		}
+		test := isTestFile(relToRoot(root, path))
+		if strings.HasSuffix(path, ".go") {
+			fset := token.NewFileSet()
+			f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				return nil // ponytail: skip files that don't parse, don't fail the whole scan
+			}
+			if !test {
+				goSums = append(goSums, summarizeGo(path, f, fset))
+			}
+			items = append(items, item{path: path, test: test})
+			return nil
+		}
+		spec, lang := tsSpecFor(path)
+		if spec == nil {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		tree, err := gts.NewParser(lang).Parse(src)
+		if err != nil {
+			return nil // ponytail: skip files that don't parse, don't fail the whole scan
+		}
+		if !test {
+			tsSums[spec] = append(tsSums[spec], summarizeTS(path, tree.RootNode(), lang, src, spec))
+		}
+		items = append(items, item{path: path, test: test, spec: spec, lang: lang})
 		return nil
 	})
-	return issues, err
+	if err != nil {
+		return nil, err
+	}
+
+	params := map[fnKey][]string{}
+	edges := goEdges(goSums, params, mods)
+	for spec, sums := range tsSums {
+		edges = append(edges, tsEdges(sums, spec, params)...)
+	}
+	goSums, tsSums = nil, nil
+	seeds := programSeeds(params, edges)
+	seedMode := func() int {
+		if envTaintSources {
+			return 1
+		}
+		return 0
+	}
+
+	var issues []model.Issue
+	for _, it := range items {
+		var got []model.Issue
+		if it.spec == nil {
+			fset := token.NewFileSet()
+			f, err := parser.ParseFile(fset, it.path, nil, parser.ParseComments)
+			if err != nil {
+				continue
+			}
+			got = runEnvSplit(func() []model.Issue {
+				goCurrentParamSeed = goSeedsForFile(it.path, f, fset, seeds[seedMode()])
+				var out []model.Issue
+				for _, r := range rules {
+					out = append(out, r.check(f, fset, it.path)...)
+				}
+				return out
+			})
+		} else {
+			src, err := os.ReadFile(it.path)
+			if err != nil {
+				continue
+			}
+			tree, err := gts.NewParser(it.lang).Parse(src)
+			if err != nil {
+				continue
+			}
+			root := tree.RootNode()
+			got = runEnvSplit(func() []model.Issue {
+				tsCurrentParamSeed = tsSeedsForFile(it.path, root, it.lang, src, it.spec, seeds[seedMode()])
+				return runTSRules(it.lang, root, src, it.path)
+			})
+		}
+		if it.test {
+			got = dropTestExempt(got)
+		}
+		issues = append(issues, got...)
+	}
+	return issues, nil
 }
 
-func scanPythonFile(path string) ([]model.Issue, error) {
-	src, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+// tsSpecFor returns the cross-file spec and grammar for a tree-sitter file.
+func tsSpecFor(path string) (*tsLangSpec, *gts.Language) {
+	switch {
+	case strings.HasSuffix(path, ".py"):
+		return &pySpec, pyLang
+	case strings.HasSuffix(path, ".php"):
+		return &phpSpec, phpLang
+	case strings.HasSuffix(path, ".rb"):
+		return &rubySpec, rubyLang
+	case strings.HasSuffix(path, ".java"):
+		return &javaSpec, javaLang
 	}
-	tree, err := gts.NewParser(pyLang).Parse(src)
-	if err != nil {
-		return nil, err
+	if lang := jsLangForPath(path); lang != nil {
+		return &jsSpec, lang
 	}
-	return runEnvSplit(func() []model.Issue {
-		tsCurrentParamSeed = tsComputeParamSeed(tree.RootNode(), pyLang, src, pyFuncBoundary, funcDefQuery, pyFreeCallQuery, identifierParamName, pyAssignInfo, pyExprTainted)
-		var issues []model.Issue
+	return nil, nil
+}
+
+func runTSRules(lang *gts.Language, root *gts.Node, src []byte, path string) []model.Issue {
+	var out []model.Issue
+	switch lang {
+	case pyLang:
 		for _, r := range pyRules {
-			issues = append(issues, r.check(tree.RootNode(), src, path)...)
+			out = append(out, r.check(root, src, path)...)
 		}
-		return issues
-	}), nil
-}
-
-func scanPHPFile(path string) ([]model.Issue, error) {
-	src, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	tree, err := gts.NewParser(phpLang).Parse(src)
-	if err != nil {
-		return nil, err
-	}
-	return runEnvSplit(func() []model.Issue {
-		tsCurrentParamSeed = tsComputeParamSeed(tree.RootNode(), phpLang, src, phpFuncBoundary, phpFuncDefQuery, phpFreeCallQuery, phpParamName, phpAssignInfo, phpExprTainted)
-		var issues []model.Issue
+	case phpLang:
 		for _, r := range phpRules {
-			issues = append(issues, r.check(tree.RootNode(), src, path)...)
+			out = append(out, r.check(root, src, path)...)
 		}
-		return issues
-	}), nil
-}
-
-func scanRubyFile(path string) ([]model.Issue, error) {
-	src, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	tree, err := gts.NewParser(rubyLang).Parse(src)
-	if err != nil {
-		return nil, err
-	}
-	return runEnvSplit(func() []model.Issue {
-		tsCurrentParamSeed = tsComputeParamSeed(tree.RootNode(), rubyLang, src, rubyFuncBoundary, rubyMethodDefQuery, rubyFreeCallQuery, identifierParamName, rubyAssignInfo, rubyExprTainted)
-		var issues []model.Issue
+	case rubyLang:
 		for _, r := range rubyRules {
-			issues = append(issues, r.check(tree.RootNode(), src, path)...)
+			out = append(out, r.check(root, src, path)...)
 		}
-		return issues
-	}), nil
-}
-
-func scanJavaFile(path string) ([]model.Issue, error) {
-	src, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	tree, err := gts.NewParser(javaLang).Parse(src)
-	if err != nil {
-		return nil, err
-	}
-	return runEnvSplit(func() []model.Issue {
-		tsCurrentParamSeed = tsComputeParamSeed(tree.RootNode(), javaLang, src, javaFuncBoundary, javaMethodDefQuery, javaFreeCallQuery, identifierParamName, javaAssignInfo, javaExprTainted)
-		var issues []model.Issue
+	case javaLang:
 		for _, r := range javaRules {
-			issues = append(issues, r.check(tree.RootNode(), src, path)...)
+			out = append(out, r.check(root, src, path)...)
 		}
-		return issues
-	}), nil
+	default:
+		for _, r := range jsRules {
+			out = append(out, r.check(root, lang, src, path)...)
+		}
+	}
+	return out
 }
 
 // jsLangForPath maps a file extension to the grammar that parses it, or nil
@@ -207,25 +222,6 @@ func jsLangForPath(path string) *gts.Language {
 	default:
 		return nil
 	}
-}
-
-func scanJSFile(path string, lang *gts.Language) ([]model.Issue, error) {
-	src, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	tree, err := gts.NewParser(lang).Parse(src)
-	if err != nil {
-		return nil, err
-	}
-	return runEnvSplit(func() []model.Issue {
-		tsCurrentParamSeed = tsComputeParamSeed(tree.RootNode(), lang, src, jsFuncBoundary, jsFuncDeclQuery.forLang(lang), jsFreeCallQuery.forLang(lang), identifierParamName, jsAssignInfo, jsExprTainted)
-		var issues []model.Issue
-		for _, r := range jsRules {
-			issues = append(issues, r.check(tree.RootNode(), lang, src, path)...)
-		}
-		return issues
-	}), nil
 }
 
 func relToRoot(root, path string) string {
