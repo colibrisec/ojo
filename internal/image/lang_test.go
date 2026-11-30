@@ -255,3 +255,99 @@ func TestScanFindsSecretsInLayersAndConfig(t *testing.T) {
 		t.Errorf("issues:\n got %v\nwant %v", got, want)
 	}
 }
+
+func TestLanguageReadersSkipMalformed(t *testing.T) {
+	badJar := zipBytes(t, map[string][]byte{
+		"META-INF/maven/g/a/pom.properties": []byte("groupId=g\nartifactId=a\n"),
+		"META-INF/maven/g/b/pom.properties": []byte("groupId=g\nartifactId=b\nversion=${project.version}\n"),
+		"META-INF/maven/g/c/pom.properties": []byte("! comment\ngroupId = g\nartifactId = c\nversion = 1.0\n"),
+		"lib/not-a-zip.jar":                 []byte("nope"),
+	})
+	files := map[string]string{
+		"etc/os-release": "ID=alpine\nVERSION_ID=3.20.0\n",
+		"usr/lib/python3/site-packages/broken-1.0.dist-info/METADATA": "Name: broken\n",
+		"usr/lib/python3/site-packages/legacy.egg-info":               "Name: legacy\nVersion: 0.9\nLicense-Expression: MIT\nLicense: ignored\n",
+		"usr/lib/python3/site-packages/long-1.0.dist-info/METADATA":   "Name: long\nVersion: 1.0\nLicense: " + strings.Repeat("x", 100) + "\n",
+		"specifications/noversion.gemspec":                            "",
+		"app/vendor/composer/installed.json":                          "{not json",
+		"app/other/vendor/composer/installed.json":                    `{"packages":[{"name":"","version":"1"}]}`,
+		"app/bad.deps.json":                                           "{",
+		"app/odd.deps.json":                                           `{"libraries":{"NoSlash":{"type":"package"}}}`,
+		"opt/broken.jar":                                              "not a zip",
+		"opt/ok.jar":                                                  string(badJar),
+	}
+	pkgs, _, err := scanFS(bytes.NewReader(imageTar(t, files)), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := pkgKeys(pkgs)
+	want := []string{"Maven g:c@1.0", "PyPI legacy@0.9", "PyPI long@1.0"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	for _, p := range pkgs {
+		if p.Name == "legacy" && p.License != "MIT" {
+			t.Errorf("License-Expression should win: %q", p.License)
+		}
+		if p.Name == "long" && p.License != "" {
+			t.Errorf("an over-long License field should be dropped: %q", p.License)
+		}
+	}
+}
+
+func TestExecutableThatIsNotGo(t *testing.T) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	elf := append(append([]byte{}, elfMagic...), make([]byte, 4096)...)
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{{"usr/bin/tool", elf}, {"usr/bin/script", append([]byte("#!/bin/sh\n"), make([]byte, 2048)...)}, {"lib/libx.so.1", elf}} {
+		tw.WriteHeader(&tar.Header{Name: f.name, Typeflag: tar.TypeReg, Size: int64(len(f.data)), Mode: 0o755})
+		tw.Write(f.data)
+	}
+	tw.Close()
+	pkgs, _, err := scanFS(&buf, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 0 {
+		t.Errorf("want nothing from non-Go executables, got %v", pkgKeys(pkgs))
+	}
+}
+
+func TestSecretHelpers(t *testing.T) {
+	for in, want := range map[string]string{
+		"|2 NPM_TOKEN=x VERSION=1 /bin/sh -c npm ci": "NPM_TOKEN=x,VERSION=1",
+		"|1 FOO /bin/sh -c x":                        "",
+		"|x A=1 /bin/sh":                             "",
+		"|5 A=1":                                     "",
+		"/bin/sh -c echo":                            "",
+		"|":                                          "",
+	} {
+		if got := strings.Join(historyBuildArgs(in), ","); got != want {
+			t.Errorf("historyBuildArgs(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for _, kv := range []string{"DB_PASSWORD=", "DB_PASSWORD=$DB_PASSWORD", "PATH=/bin", "NOEQUALS", `API_TOKEN=""`} {
+		if got := envSecretIssues(kv, "f", 1); len(got) != 0 {
+			t.Errorf("envSecretIssues(%q) = %v, want none", kv, got)
+		}
+	}
+	if got := envSecretIssues(`API_TOKEN="abc"`, "f", 3); len(got) != 1 || got[0].Line != 3 || strings.Contains(got[0].Match, "abc") {
+		t.Errorf("envSecretIssues quoted value: %+v", got)
+	}
+	for name, want := range map[string]bool{
+		"etc/ssl/private/ssl-cert-snakeoil.key": false,
+		"usr/lib/python3/test/key.pem":          false,
+		"app/node_modules/x/key.pem":            false,
+		"root/.bash_history":                    true,
+		"home/u/.ssh/id_ed25519":                true,
+		"app/deploy.sh":                         true,
+		"app/main.go":                           false,
+	} {
+		if got := secretFileWanted(name, func(p string) bool { return strings.HasSuffix(p, ".pem") }); got != want {
+			t.Errorf("secretFileWanted(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

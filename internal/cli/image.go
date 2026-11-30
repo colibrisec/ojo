@@ -76,7 +76,7 @@ func imageCmd() *cobra.Command {
 			// Machine-readable formats fall through and emit an empty but
 			// well-formed document -- a plain-text line on stdout would
 			// break anything parsing it (e.g. a SARIF upload).
-			if len(pkgs) == 0 && !isMachineFormat(format) {
+			if len(pkgs) == 0 && len(res.Issues) == 0 && !isMachineFormat(format) {
 				fmt.Fprintln(cmd.OutOrStdout(), "No packages found.")
 				return nil
 			}
