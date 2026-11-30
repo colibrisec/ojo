@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -15,6 +16,7 @@ import (
 type Config struct {
 	Scanners string  `yaml:"scanners"`
 	Format   string  `yaml:"format"`
+	FailOn   string  `yaml:"fail-on"`
 	Quality  Quality `yaml:"quality"`
 	License  License `yaml:"license"`
 }
@@ -75,6 +77,11 @@ func Load(explicitPath string) (*Config, error) {
 	}
 	if len(c.License.Allow) > 0 && len(c.License.Deny) > 0 {
 		return nil, fmt.Errorf("parsing %s: license.allow and license.deny can't both be set", path)
+	}
+	switch strings.ToLower(c.FailOn) {
+	case "", "any", "none", "info", "low", "medium", "high", "critical":
+	default:
+		return nil, fmt.Errorf("parsing %s: fail-on must be any, info, low, medium, high, critical or none, got %q", path, c.FailOn)
 	}
 	switch c.License.Unknown {
 	case "", "warn", "fail", "ignore":

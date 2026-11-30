@@ -18,6 +18,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: colibrisec/ojo-action@a96f5b8e59824026140fc96ecc72adcd099f8d24 # main
+        with:
+          sarif-omit-suppressed: 'true'
 
       - name: Upload to Balam
         if: ${{ always() && github.event_name != 'pull_request' && hashFiles('ojo-report.json') != '' }}

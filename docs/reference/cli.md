@@ -63,6 +63,7 @@ Usage:
 Flags:
       --config string              path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
       --cyclonedx-version string   CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
+      --fail-on string             exit 1 only if a finding is at or above this severity: any (default), info, low, medium, high, critical, or none to always exit 0; findings with no severity count only at any (default "any")
   -f, --format string              output format: table, json, sbom, spdx, sarif, vex (default "table")
   -g, --gitlab                     write GitLab-compatible security reports (gl-dependency-scanning-report.json, gl-sast-report.json, gl-secret-detection-report.json, gl-sbom-report.cdx.json) instead of -f/--format output; runs the vuln, secret, misconfig, and sast scanners, plus quality (and gl-code-quality-report.json) when --scanners or .ojo.yaml includes it
   -h, --help                       help for fs
@@ -79,6 +80,14 @@ Flags:
 ```
 
 `path` defaults to `.` (the current directory) if omitted.
+
+### `--fail-on`
+
+Sets the lowest severity that makes ojo exit `1`: `any` (default, the old behavior), `info`, `low`, `medium`, `high`, `critical`, or `none` to always exit `0`. Findings below the threshold are still reported in every output format; they just don't fail the run. A vulnerability with several advisories counts at its worst severity, and `MODERATE` counts as `medium`. A finding with no severity at all (some OSV advisories have none) counts only at `any`. Works on `ojo fs`, `ojo image` and `ojo sbom`, and can be set as `fail-on` in `.ojo.yaml`. See [Exit Codes](exit-codes.md).
+
+```console
+$ ojo fs --scanners vuln,secret --fail-on high .
+```
 
 ### `--cyclonedx-version`
 
@@ -156,6 +165,7 @@ Usage:
 Flags:
       --config string              path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
       --cyclonedx-version string   CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
+      --fail-on string             exit 1 only if a finding is at or above this severity: any (default), info, low, medium, high, critical, or none to always exit 0; findings with no severity count only at any (default "any")
   -f, --format string              output format: table, json, sbom, spdx, sarif, vex (default "table")
   -h, --help                       help for image
       --ignore-file string         path to a .ojoignore file (default: .ojoignore in the current directory, if present)
@@ -170,7 +180,7 @@ Flags:
 
 `ref` is required — any reference `docker pull` would accept (`nginx:1.25`, `myregistry.example.com/app:latest`, `python@sha256:...`).
 
-`--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default), `license` and `secret`; see [License scanner](../guide/scanner/license.md) and [Container Image: Secrets](../guide/target/container-image.md#secrets). `--secret-rules-file` adds secret rules, as on `ojo fs`.
+`--fail-on`, `--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default), `license` and `secret`; see [License scanner](../guide/scanner/license.md) and [Container Image: Secrets](../guide/target/container-image.md#secrets). `--secret-rules-file` adds secret rules, as on `ojo fs`.
 
 ### `--platform`
 
@@ -185,6 +195,7 @@ Usage:
 Flags:
       --config string              path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
       --cyclonedx-version string   CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
+      --fail-on string             exit 1 only if a finding is at or above this severity: any (default), info, low, medium, high, critical, or none to always exit 0; findings with no severity count only at any (default "any")
   -f, --format string              output format: table, json, sbom, spdx, sarif, vex (sbom and spdx convert the input) (default "table")
   -h, --help                       help for sbom
       --ignore-file string         path to a .ojoignore file (default: .ojoignore in the current directory, if present)
@@ -197,7 +208,7 @@ Flags:
 
 Reads a CycloneDX (JSON or XML) or SPDX 2.x JSON SBOM and checks the packages it lists, the same way `ojo image` checks an image's packages. See [SBOM target](../guide/target/sbom.md) for how entries are matched and what gets skipped. With `-f sbom` or `-f spdx` it converts the SBOM instead of scanning it.
 
-`--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default) and `license`; see [License scanner](../guide/scanner/license.md).
+`--fail-on`, `--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default) and `license`; see [License scanner](../guide/scanner/license.md).
 
 ## Config file
 
