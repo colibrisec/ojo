@@ -43,11 +43,7 @@ func isConfigFile(path string) bool {
 // --secret-rules-file, if any), against every config-shaped file under
 // root.
 func Scan(root string, extraRules []Rule) ([]model.Issue, error) {
-	rules, err := DefaultRules()
-	if err != nil {
-		return nil, err
-	}
-	rules, err = mergeRules(rules, extraRules)
+	rules, err := Rules(extraRules)
 	if err != nil {
 		return nil, err
 	}
@@ -60,48 +56,70 @@ func Scan(root string, extraRules []Rule) ([]model.Issue, error) {
 		if err != nil || info.Size() > maxFileSize {
 			return nil
 		}
-		f, err := os.Open(path)
+		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil
 		}
-		defer f.Close()
-
-		if isBinary(f) {
-			return nil
-		}
-
-		lineNum := 0
-		isTestFile := isLikelyTestFile(path)
-		scanner := bufio.NewScanner(f)
-		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-		for scanner.Scan() {
-			lineNum++
-			line := scanner.Text()
-			lower := strings.ToLower(line)
-			for _, r := range rules {
-				ok, m := ruleApplies(r, line, lower)
-				if !ok {
-					continue
-				}
-				if isTestFile && looksLikePlaceholder(m) {
-					continue
-				}
-				issues = append(issues, model.Issue{
-					Scanner:  "secret",
-					RuleID:   r.ID,
-					Title:    r.Description,
-					Severity: r.Severity,
-					File:     path,
-					Line:     lineNum,
-					Match:    redact(line),
-					Message:  fmt.Sprintf("%s detected", r.Description),
-					CWEs:     ruleCWEs[r.ID],
-				})
-			}
-		}
+		issues = append(issues, ScanContent(path, data, rules)...)
 		return nil
 	})
 	return issues, err
+}
+
+// Rules returns the built-in rules merged with extra.
+func Rules(extra []Rule) ([]Rule, error) {
+	rules, err := DefaultRules()
+	if err != nil {
+		return nil, err
+	}
+	return mergeRules(rules, extra)
+}
+
+// IsConfigFile reports whether path is a file kind Scan checks.
+func IsConfigFile(path string) bool { return isConfigFile(path) }
+
+// ScanContent checks one file's content against rules. path is reported as
+// the issue location and decides the test-file placeholder allowance.
+// Binary content is skipped.
+func ScanContent(path string, data []byte, rules []Rule) []model.Issue {
+	head := data
+	if len(head) > 512 {
+		head = head[:512]
+	}
+	if bytes.IndexByte(head, 0) != -1 {
+		return nil
+	}
+	var issues []model.Issue
+	lineNum := 0
+	isTestFile := isLikelyTestFile(path)
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		lineNum++
+		line := scanner.Text()
+		lower := strings.ToLower(line)
+		for _, r := range rules {
+			ok, m := ruleApplies(r, line, lower)
+			if !ok {
+				continue
+			}
+			if isTestFile && looksLikePlaceholder(m) {
+				continue
+			}
+			issues = append(issues, model.Issue{
+				Scanner:  "secret",
+				RuleID:   r.ID,
+				Title:    r.Description,
+				Severity: r.Severity,
+				File:     path,
+				Line:     lineNum,
+				Match:    redact(line),
+				Message:  fmt.Sprintf("%s detected", r.Description),
+				CWEs:     ruleCWEs[r.ID],
+			})
+		}
+	}
+	return issues
 }
 
 func ruleApplies(r Rule, line, lowerLine string) (bool, string) {
@@ -139,11 +157,4 @@ func redact(line string) string {
 		line = line[:80] + "..."
 	}
 	return line
-}
-
-func isBinary(f *os.File) bool {
-	defer f.Seek(0, 0)
-	buf := make([]byte, 512)
-	n, _ := f.Read(buf)
-	return bytes.IndexByte(buf[:n], 0) != -1
 }

@@ -6,7 +6,7 @@ ojo is young. This page is the honest, unvarnished list of what it doesn't do ye
 
 - **rpm-based images**: RHEL/UBI, Rocky Linux, AlmaLinux, and Amazon Linux 2/2023 are scanned (Amazon Linux from Amazon's own advisories, core repository only — not AL2 extras). Fedora, CentOS, Oracle Linux, SUSE, and Amazon Linux 1 packages are read (so `-f sbom` works) but can't be checked for vulnerabilities — ojo has no advisories it can match for them, and `ojo image` refuses rather than report zero. On RHEL 7–9 only the BaseOS/AppStream (RHEL 7: Server) repositories are covered, and modular streams aren't distinguished. See [Container Image](guide/target/container-image.md#rpm-specifics).
 - **No Kubernetes cluster scanning.** The misconfiguration scanner reads static YAML manifests on disk; there's no `ojo image` equivalent that talks to a live cluster.
-- **Image scanning covers OS packages and Node.js packages only** — no other language runtimes inside images, and no secret/misconfiguration/SAST scanning of image contents. One platform per scan (`--platform os/arch`, default `linux/amd64`).
+- **Image scanning covers OS packages, language packages (npm, PyPI, Go binaries, Maven JARs, RubyGems, Packagist, NuGet) and secrets** — no Rust binaries, and no misconfiguration/SAST scanning of image contents. One platform per scan (`--platform os/arch`, default `linux/amd64`).
 - **One target per invocation.** No combined multi-artifact report (e.g. scanning an image *and* its app manifests together in one summary).
 
 ## Ecosystems

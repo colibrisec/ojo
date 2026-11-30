@@ -125,6 +125,20 @@ func checkLicenses(cmd *cobra.Command, pkgs []model.Package, cfg config.License,
 
 // packageScanners parses --scanners for commands that only check a package
 // list (image, sbom).
+// takeScanner removes name from a --scanners list and reports whether it was there.
+func takeScanner(scanners, name string) (bool, string) {
+	var rest []string
+	found := false
+	for _, s := range strings.Split(scanners, ",") {
+		if strings.TrimSpace(s) == name {
+			found = true
+			continue
+		}
+		rest = append(rest, s)
+	}
+	return found, strings.Join(rest, ",")
+}
+
 func packageScanners(cmd string, scanners string, cfg config.License) (vuln, lic bool, err error) {
 	for _, s := range strings.Split(scanners, ",") {
 		switch strings.TrimSpace(s) {

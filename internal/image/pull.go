@@ -6,13 +6,11 @@ package image
 import (
 	"context"
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
@@ -29,7 +27,7 @@ func parsePlatform(s string) (v1.Platform, error) {
 	return v1.Platform{OS: os, Architecture: arch}, nil
 }
 
-func extractFS(ctx context.Context, ref, platform string) (io.ReadCloser, error) {
+func pullImage(ctx context.Context, ref, platform string) (v1.Image, error) {
 	r, err := name.ParseReference(ref)
 	if err != nil {
 		return nil, err
@@ -46,5 +44,5 @@ func extractFS(ctx context.Context, ref, platform string) (io.ReadCloser, error)
 	if err != nil {
 		return nil, err
 	}
-	return mutate.Extract(img), nil
+	return img, nil
 }

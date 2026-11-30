@@ -4,7 +4,7 @@
 $ ojo --help
 ojo is a security scanner for dependencies, secrets, misconfig, and code.
 
-Scanners (--scanners, comma-separated; ojo image and ojo sbom take vuln and license only):
+Scanners (--scanners, comma-separated; ojo image takes vuln, license and secret, ojo sbom vuln and license):
   vuln       known CVEs in dependency manifests (default)
   secret     hardcoded credentials, API keys, tokens
   misconfig  Dockerfile / Kubernetes / Terraform / CloudFormation / MCP / skill / APK misconfiguration
@@ -35,7 +35,7 @@ Available Commands:
   completion  Generate the autocompletion script for the specified shell
   fs          Scan a filesystem path for vulnerabilities, secrets, and misconfiguration
   help        Help about any command
-  image       Scan a container image for vulnerable OS and Node.js packages
+  image       Scan a container image for vulnerable OS and language packages, and secrets
   sbom        Scan the packages listed in a CycloneDX or SPDX SBOM for vulnerabilities
 
 Flags:
@@ -163,13 +163,14 @@ Flags:
       --no-license-lookup          don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
       --platform string            image platform to pull as os/arch, e.g. linux/arm64 (default: linux/amd64)
       --sarif-omit-suppressed      omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
-      --scanners string            comma-separated scanners to run: vuln, license (default "vuln")
+      --scanners string            comma-separated scanners to run: vuln, license, secret (default "vuln")
+      --secret-rules-file string   path to a YAML file of additional secret rules (same shape as the built-in set), run alongside --scanners secret
       --vex-file string            path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
 ```
 
 `ref` is required — any reference `docker pull` would accept (`nginx:1.25`, `myregistry.example.com/app:latest`, `python@sha256:...`).
 
-`--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default) and `license`; see [License scanner](../guide/scanner/license.md).
+`--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default), `license` and `secret`; see [License scanner](../guide/scanner/license.md) and [Container Image: Secrets](../guide/target/container-image.md#secrets). `--secret-rules-file` adds secret rules, as on `ojo fs`.
 
 ### `--platform`
 
