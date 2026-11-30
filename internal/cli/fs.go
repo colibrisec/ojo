@@ -156,6 +156,7 @@ func fsCmd() *cobra.Command {
 					}
 				case "misconfig":
 					fmt.Fprintln(cmd.ErrOrStderr(), "Running misconfig scan...")
+					misconfig.Warn = func(msg string) { fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+msg) }
 					issues, err := misconfig.Scan(root)
 					if err != nil {
 						return fmt.Errorf("scanning misconfig: %w", err)
