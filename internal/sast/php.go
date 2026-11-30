@@ -549,12 +549,12 @@ func checkPHPOpenRedirect(root *gts.Node, src []byte, path string) []model.Issue
 		caps := phpCapMap(m)
 		arg := caps["arg"]
 		text := strings.ToLower(string(arg.Text(src)))
-		if !strings.Contains(text, "location:") || !phpIsDynamicString(arg) {
+		if !strings.Contains(text, "location:") || !redirectOpen(stripLocationHeader(phpURL.pieces(arg, src, 0))) {
 			continue
 		}
 		issues = append(issues, phpIssueAt("php-open-redirect", "MEDIUM", path,
-			"Redirect target built from a non-literal value",
-			`header("Location: ...") value is built via concatenation/interpolation instead of a literal/allowlisted URL`,
+			"Redirect target built from request data",
+			`header("Location: ...")`+redirectOpenMessage,
 			caps["call"]))
 	}
 	return issues

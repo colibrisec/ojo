@@ -6,7 +6,7 @@ ojo is young. This page is the honest, unvarnished list of what it doesn't do ye
 
 - **rpm-based images**: RHEL/UBI, Rocky Linux, AlmaLinux, and Amazon Linux 2/2023 are scanned (Amazon Linux from Amazon's own advisories, core repository only — not AL2 extras). Fedora, CentOS, Oracle Linux, SUSE, and Amazon Linux 1 packages are read (so `-f sbom` works) but can't be checked for vulnerabilities — ojo has no advisories it can match for them, and `ojo image` refuses rather than report zero. On RHEL 7–9 only the BaseOS/AppStream (RHEL 7: Server) repositories are covered, and modular streams aren't distinguished. See [Container Image](guide/target/container-image.md#rpm-specifics).
 - **No Kubernetes cluster scanning.** The misconfiguration scanner reads static YAML manifests on disk; there's no `ojo image` equivalent that talks to a live cluster.
-- **Image scanning covers OS packages and Node.js packages only** — no other language runtimes inside images, and no secret/misconfiguration/SAST scanning of image contents. One platform per scan (`--platform os/arch`, default `linux/amd64`).
+- **Image scanning covers OS packages, language packages (npm, PyPI, Go binaries, Maven JARs, RubyGems, Packagist, NuGet) and secrets** — no Rust binaries, and no misconfiguration/SAST scanning of image contents. One platform per scan (`--platform os/arch`, default `linux/amd64`).
 - **One target per invocation.** No combined multi-artifact report (e.g. scanning an image *and* its app manifests together in one summary).
 
 ## Ecosystems
@@ -35,13 +35,13 @@ ojo is young. This page is the honest, unvarnished list of what it doesn't do ye
 ## Supply chain
 
 - SBOM output is CycloneDX JSON (`--cyclonedx-version` selects the spec version) or SPDX 2.3 JSON — no SPDX 3.0 or tag-value. `ojo sbom` scans CycloneDX and SPDX 2.x JSON SBOMs, but only entries with a purl it can map to an ecosystem it checks; SBOM-specific metadata (dependency graph, hashes, VEX embedded in a CycloneDX document) is ignored.
-- No signature verification, no attestation, no Rekor integration.
+- `ojo image --scanners signature` verifies cosign signatures (keyless through Sigstore's Fulcio and Rekor, or a public key) and SLSA provenance attestations. No Notary v2 / Docker Content Trust, and no signature checks for `ojo fs` or `ojo sbom` inputs.
 
 ## Operations
 
 - **Config file (`.ojo.yaml`) covers `scanners`, `format`, `fail-on`, quality thresholds, and the license policy only** — see [Configuration](guide/configuration.md#config-file-ojoyaml). No hierarchical/per-directory config resolution — one file, looked up in the current directory only.
 - **One exit code for "findings" and "scan failed"** — both are `1`. `--fail-on` controls which severities count as findings.
-- **No full CI integration guides yet.** The pieces exist — `-f sarif` for GitHub code scanning (example step in [Configuration](guide/configuration.md#-f-format)), `-g` for GitLab's Security Dashboard ([CLI Reference](reference/cli.md#-g-gitlab)), and a [`colibrisec/ojo-action`](https://github.com/colibrisec/ojo-action) GitHub Action — but there isn't a written end-to-end tutorial.
+- **[CI Setup](guide/ci.md)** covers GitHub Actions (ojo-action or a plain step), GitLab CI and other systems. ojo-action's `fail-on-findings` input fails on any finding; it doesn't take a severity threshold yet.
 
 ---
 

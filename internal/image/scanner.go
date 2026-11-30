@@ -5,18 +5,74 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
+
+	"github.com/google/go-containerregistry/pkg/v1/cache"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
 
 	"github.com/colibrisec/ojo/internal/model"
 )
 
-func Scan(ctx context.Context, ref, platform string) ([]model.Package, string, error) {
-	rc, err := extractFS(ctx, ref, platform)
+// Options selects what Scan reads besides packages.
+type Options struct {
+	Platform string
+	// Secrets, when set, checks image files (each layer on its own) and
+	// the image config's ENV and build history for secrets.
+	Secrets     SecretScanner
+	IsCandidate IsSecretCandidate
+	// Signatures, when set, verifies the image's cosign signatures and
+	// SLSA provenance under this policy.
+	Signatures *SignaturePolicy
+}
+
+// Result is what Scan found in an image.
+type Result struct {
+	Packages []model.Package
+	OS       string // e.g. "alpine 3.20", or "no OS"
+	Issues   []model.Issue
+}
+
+// Scan pulls ref and reads its OS and language packages, and with
+// opts.Secrets its secrets.
+func Scan(ctx context.Context, ref string, opts Options) (Result, error) {
+	p, err := pullImage(ctx, ref, opts.Platform)
 	if err != nil {
-		return nil, "", fmt.Errorf("pulling %s: %w", ref, err)
+		return Result{}, fmt.Errorf("pulling %s: %w", ref, err)
 	}
-	defer rc.Close()
-	return scanFS(rc, ref)
+	img := p.img
+	if opts.Secrets != nil {
+		// Both passes read every layer; cache them on disk so they're
+		// downloaded once.
+		dir, err := os.MkdirTemp("", "ojo-layers-*")
+		if err != nil {
+			return Result{}, err
+		}
+		defer os.RemoveAll(dir)
+		img = cache.Image(img, cache.NewFilesystemCache(dir))
+	}
+	rc := mutate.Extract(img)
+	pkgs, osLabel, err := scanFS(rc, ref)
+	rc.Close()
+	if err != nil {
+		return Result{}, err
+	}
+	res := Result{Packages: pkgs, OS: osLabel}
+	if opts.Signatures != nil && len(p.digests) > 0 {
+		res.Issues = append(res.Issues, checkSignatures(p.ref, p.digests, p.opts, *opts.Signatures)...)
+	}
+	if opts.Secrets != nil {
+		isCandidate := opts.IsCandidate
+		if isCandidate == nil {
+			isCandidate = func(string) bool { return false }
+		}
+		secrets, err := scanSecrets(img, opts.Secrets, isCandidate)
+		if err != nil {
+			return Result{}, fmt.Errorf("scanning %s for secrets: %w", ref, err)
+		}
+		res.Issues = append(res.Issues, secrets...)
+	}
+	return res, nil
 }
 
 func scanFS(r io.Reader, ref string) ([]model.Package, string, error) {
@@ -34,7 +90,7 @@ func scanFS(r io.Reader, ref string) ([]model.Package, string, error) {
 		// No os-release and no OS package database: a scratch-style image
 		// (e.g. a single static binary). There are no OS packages to scope,
 		// and npm packages carry their own ecosystem.
-		return dedupeNpm(files.npm), "no OS", nil
+		return dedupePackages(append(files.npm, files.lang...)), "no OS", nil
 	}
 	osLabel := strings.TrimSpace(info["ID"] + " " + info["VERSION_ID"])
 
@@ -50,14 +106,15 @@ func scanFS(r io.Reader, ref string) ([]model.Package, string, error) {
 			return nil, "", fmt.Errorf("%s: %w", ref, err)
 		}
 	}
-	return append(pkgs, dedupeNpm(files.npm)...), osLabel, nil
+	return append(pkgs, dedupePackages(append(files.npm, files.lang...))...), osLabel, nil
 }
 
-func dedupeNpm(pkgs []model.Package) []model.Package {
+// dedupePackages keeps the first of each ecosystem/name/version.
+func dedupePackages(pkgs []model.Package) []model.Package {
 	seen := map[string]bool{}
 	var out []model.Package
 	for _, p := range pkgs {
-		key := p.Name + "@" + p.Version
+		key := string(p.Ecosystem) + "|" + p.Name + "@" + p.Version
 		if seen[key] {
 			continue
 		}
@@ -70,7 +127,7 @@ func dedupeNpm(pkgs []model.Package) []model.Package {
 type imageFiles struct {
 	osRelease, apkDB, dpkgStatus, rpmDB []byte
 	dpkgLicenses                        map[string]string // binary package name -> license, from its copyright file
-	npm                                 []model.Package
+	npm, lang                           []model.Package
 }
 
 // osPackageSources are the Package.Source values this package gives OS
@@ -147,6 +204,10 @@ func readImageFS(tr *tar.Reader) (imageFiles, error) {
 						files.dpkgLicenses[pkg] = l
 					}
 				}
+				continue
+			}
+			if pkgs, ok := langPackages(name, hdr, tr); ok {
+				files.lang = append(files.lang, pkgs...)
 				continue
 			}
 			if !nodePackageJSONRe.MatchString(name) {

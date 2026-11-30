@@ -5,7 +5,7 @@
 | `0` | Scan completed, and nothing was found at or above `--fail-on` (default `any`: nothing found at all) |
 | `1` | Scan completed, and at least one vulnerability or issue was found at or above `--fail-on` — **or** the scan failed to run (bad flag, network error pulling an image, OSV.dev unreachable, etc.) |
 
-ojo doesn't currently distinguish "found problems" from "scan itself failed" with different exit codes — both are `1`. This is the standard convention for wiring a scanner into CI as a gate:
+ojo doesn't currently distinguish "found problems" from "scan itself failed" with different exit codes — both are `1`. This is the standard convention for wiring a scanner into CI as a gate (see [CI Setup](../guide/ci.md)):
 
 ```console
 $ ojo fs . && echo "no findings, proceed"

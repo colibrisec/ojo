@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -12,6 +13,7 @@ import (
 	"github.com/colibrisec/ojo/internal/image"
 	"github.com/colibrisec/ojo/internal/model"
 	"github.com/colibrisec/ojo/internal/report"
+	"github.com/colibrisec/ojo/internal/secret"
 	"github.com/colibrisec/ojo/internal/vex"
 )
 
@@ -26,11 +28,13 @@ func imageCmd() *cobra.Command {
 	var sarifOmitSuppressed bool
 	var noLicenseLookup bool
 	var scanners string
+	var secretRulesFile string
+	var sigKey, certIdentity, certIdentityRe, certIssuer, certIssuerRe string
 	var failOn string
 
 	cmd := &cobra.Command{
 		Use:   "image [ref]",
-		Short: "Scan a container image for vulnerable OS and Node.js packages",
+		Short: "Scan a container image for vulnerable packages, secrets, and signatures",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ref := args[0]
@@ -50,19 +54,52 @@ func imageCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			runVuln, runLicense, err := packageScanners("image", scanners, cfg.License)
+			runSignature, rest := takeScanner(scanners, "signature")
+			runSecret, rest := takeScanner(rest, "secret")
+			runVuln, runLicense, err := packageScanners("image", rest, cfg.License)
 			if err != nil {
-				return err
+				return fmt.Errorf("%w (ojo image also takes secret and signature)", err)
+			}
+			opts := image.Options{Platform: platform}
+			if runSignature {
+				pol := &image.SignaturePolicy{
+					Identity: certIdentity, IdentityRegexp: certIdentityRe,
+					Issuer: certIssuer, IssuerRegexp: certIssuerRe,
+					Note: func(s string) { fmt.Fprintln(cmd.ErrOrStderr(), s) },
+				}
+				if sigKey != "" {
+					if pol.KeyPEM, err = os.ReadFile(sigKey); err != nil {
+						return fmt.Errorf("reading --signature-key: %w", err)
+					}
+				}
+				opts.Signatures = pol
+			} else if sigKey != "" || certIdentity != "" || certIdentityRe != "" || certIssuer != "" || certIssuerRe != "" {
+				return fmt.Errorf("--signature-key and --certificate-* need --scanners signature")
+			}
+			if runSecret {
+				var extra []secret.Rule
+				if secretRulesFile != "" {
+					if extra, err = secret.LoadRules(secretRulesFile); err != nil {
+						return fmt.Errorf("loading secret rules: %w", err)
+					}
+				}
+				rules, err := secret.Rules(extra)
+				if err != nil {
+					return err
+				}
+				opts.Secrets = func(path string, data []byte) []model.Issue { return secret.ScanContent(path, data, rules) }
+				opts.IsCandidate = secret.IsConfigFile
 			}
 			fmt.Fprintln(cmd.ErrOrStderr(), "Pulling and scanning image layers...")
-			pkgs, osLabel, err := imageScan(cmd.Context(), ref, platform)
+			res, err := imageScan(cmd.Context(), ref, opts)
 			if err != nil {
 				return err
 			}
+			pkgs, osLabel := res.Packages, res.OS
 			// Machine-readable formats fall through and emit an empty but
 			// well-formed document -- a plain-text line on stdout would
 			// break anything parsing it (e.g. a SARIF upload).
-			if len(pkgs) == 0 && !isMachineFormat(format) {
+			if len(pkgs) == 0 && len(res.Issues) == 0 && !isMachineFormat(format) {
 				fmt.Fprintln(cmd.OutOrStdout(), "No packages found.")
 				return nil
 			}
@@ -84,7 +121,7 @@ func imageCmd() *cobra.Command {
 					return err
 				}
 			}
-			var issues []model.Issue
+			issues := res.Issues
 			if runLicense {
 				issues = checkLicenses(cmd, pkgs, cfg.License, noLicenseLookup)
 			}
@@ -95,8 +132,14 @@ func imageCmd() *cobra.Command {
 	}
 
 	cmd.Flags().StringVarP(&format, "format", "f", "table", "output format: table, json, sbom, spdx, sarif, vex")
-	cmd.Flags().StringVar(&scanners, "scanners", "vuln", "comma-separated scanners to run: vuln, license")
+	cmd.Flags().StringVar(&scanners, "scanners", "vuln", "comma-separated scanners to run: vuln, license, secret, signature")
+	cmd.Flags().StringVar(&sigKey, "signature-key", "", "with --scanners signature: path to a PEM public key the image must be signed with (cosign sign --key); default is keyless Sigstore verification")
+	cmd.Flags().StringVar(&certIdentity, "certificate-identity", "", "with --scanners signature: required signer identity (certificate SAN, e.g. an email or workflow URL), as cosign verify")
+	cmd.Flags().StringVar(&certIdentityRe, "certificate-identity-regexp", "", "with --scanners signature: regular expression the signer identity must match")
+	cmd.Flags().StringVar(&certIssuer, "certificate-oidc-issuer", "", "with --scanners signature: required OIDC issuer of the signer, e.g. https://token.actions.githubusercontent.com")
+	cmd.Flags().StringVar(&certIssuerRe, "certificate-oidc-issuer-regexp", "", "with --scanners signature: regular expression the OIDC issuer must match")
 	cmd.Flags().StringVar(&failOn, "fail-on", "any", failOnUsage)
+	cmd.Flags().StringVar(&secretRulesFile, "secret-rules-file", "", "path to a YAML file of additional secret rules (same shape as the built-in set), run alongside --scanners secret")
 	cmd.Flags().StringVar(&configPath, "config", "", "path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)")
 	cmd.Flags().StringVar(&ignoreFile, "ignore-file", "", "path to a .ojoignore file (default: .ojoignore in the current directory, if present)")
 	cmd.Flags().StringVar(&platform, "platform", "", "image platform to pull as os/arch, e.g. linux/arm64 (default: linux/amd64)")

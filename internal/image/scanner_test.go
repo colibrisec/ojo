@@ -333,7 +333,7 @@ func TestScanFSInvalidTar(t *testing.T) {
 }
 
 func TestScanInvalidReference(t *testing.T) {
-	_, _, err := Scan(context.Background(), "not a valid reference!", "")
+	_, err := Scan(context.Background(), "not a valid reference!", Options{})
 	if err == nil || !strings.Contains(err.Error(), "pulling") {
 		t.Errorf("expected a pull error, got %v", err)
 	}
@@ -362,9 +362,9 @@ func TestScanPullsImageFromRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pkgs, label, err := Scan(context.Background(), ref, "")
+	res, err := Scan(context.Background(), ref, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkAlpineNodeImage(t, pkgs, label)
+	checkAlpineNodeImage(t, res.Packages, res.OS)
 }

@@ -300,3 +300,7 @@ func scanDockerfile(path string) ([]model.Issue, error) {
 	}
 	return dockerfileChecks(parseDockerfile(data), path), nil
 }
+
+// SecretVarName reports whether an environment or build-arg name looks like
+// it holds a secret (see secretVarName).
+func SecretVarName(name string) bool { return secretVarName(name) }
