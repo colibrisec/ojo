@@ -46,8 +46,10 @@ type attr struct {
 	BoolVal  bool
 }
 
-func boolAttr(name string, v bool) attr { return attr{NS: androidNS, Name: name, IsBool: true, BoolVal: v} }
-func strAttr(name, v string) attr       { return attr{NS: androidNS, Name: name, StrValue: v} }
+func boolAttr(name string, v bool) attr {
+	return attr{NS: androidNS, Name: name, IsBool: true, BoolVal: v}
+}
+func strAttr(name, v string) attr { return attr{NS: androidNS, Name: name, StrValue: v} }
 
 // elem is one XML element to encode, with nested children.
 type elem struct {
@@ -325,17 +327,17 @@ func TestAXMLFixtureBuilderRoundTrips(t *testing.T) {
 // directly. Used to prove sanityCheckAXML rejects it before that call.
 func maliciousHugeStringCountAXML() []byte {
 	buf := make([]byte, 36)
-	binary.LittleEndian.PutUint16(buf[0:2], resXMLChunkType)          // outer chunk Type
-	binary.LittleEndian.PutUint16(buf[2:4], 8)                        // outer HeaderSize
-	binary.LittleEndian.PutUint32(buf[4:8], 36)                       // outer Size
-	binary.LittleEndian.PutUint16(buf[8:10], resStringPoolChunkType)  // string pool Type
-	binary.LittleEndian.PutUint16(buf[10:12], 28)                     // string pool HeaderSize
-	binary.LittleEndian.PutUint32(buf[12:16], 28)                     // string pool Size
-	binary.LittleEndian.PutUint32(buf[16:20], 0xF0000000)             // StringCount: impossible
-	binary.LittleEndian.PutUint32(buf[20:24], 0)                      // StyleCount
-	binary.LittleEndian.PutUint32(buf[24:28], utf8Flag)               // Flags
-	binary.LittleEndian.PutUint32(buf[28:32], 28)                     // StringStart
-	binary.LittleEndian.PutUint32(buf[32:36], 0)                      // StylesStart
+	binary.LittleEndian.PutUint16(buf[0:2], resXMLChunkType)         // outer chunk Type
+	binary.LittleEndian.PutUint16(buf[2:4], 8)                       // outer HeaderSize
+	binary.LittleEndian.PutUint32(buf[4:8], 36)                      // outer Size
+	binary.LittleEndian.PutUint16(buf[8:10], resStringPoolChunkType) // string pool Type
+	binary.LittleEndian.PutUint16(buf[10:12], 28)                    // string pool HeaderSize
+	binary.LittleEndian.PutUint32(buf[12:16], 28)                    // string pool Size
+	binary.LittleEndian.PutUint32(buf[16:20], 0xF0000000)            // StringCount: impossible
+	binary.LittleEndian.PutUint32(buf[20:24], 0)                     // StyleCount
+	binary.LittleEndian.PutUint32(buf[24:28], utf8Flag)              // Flags
+	binary.LittleEndian.PutUint32(buf[28:32], 28)                    // StringStart
+	binary.LittleEndian.PutUint32(buf[32:36], 0)                     // StylesStart
 	return buf
 }
 

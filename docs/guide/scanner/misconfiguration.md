@@ -10,11 +10,22 @@ Off by default — enable with `--scanners misconfig` (or combine: `--scanners v
 |---|---|---|
 | Dockerfile | filename `Dockerfile` or `Dockerfile.*` | Hand-rolled line parser (handles `\` line continuation) |
 | Kubernetes | `*.yaml`/`*.yml` containing `apiVersion` + `kind` | Generic `map[string]any` walk — works uniformly across Pod/Deployment/StatefulSet/DaemonSet/Job/CronJob without needing a struct per kind |
+| Helm chart | a directory with a `Chart.yaml` | Rendered in process with Helm's own template engine (`helm.sh/helm/v3`), then the Kubernetes checks run on the output |
+| Kustomize | a directory with a `kustomization.yaml`/`.yml`/`Kustomization` | Built in process with Kustomize's own library (`sigs.k8s.io/kustomize/api`), then the Kubernetes checks run on the output |
 | Terraform | `*.tf` | [`hashicorp/hcl/v2`](https://github.com/hashicorp/hcl) — the real HCL parser, not a hand-rolled one |
 | CloudFormation | `*.yaml`/`*.yml`/`*.json`/`*.template` containing a `Resources` map with an `AWS::`/`Alexa::`/`Custom::` resource `Type` | `gopkg.in/yaml.v3` (YAML) or `encoding/json` (JSON), both stdlib-adjacent — no new dependency for either |
 | MCP server config | `*.json` containing a top-level `mcpServers` object, or a `servers` object whose own filename also contains "mcp" | `encoding/json` |
 | Skill definition | filename `SKILL.md` (case-insensitive) | Line-based regex, same idiom as the Dockerfile parser |
 | Android manifest | `*.apk` containing an `AndroidManifest.xml` entry | [`shogo82148/androidbinary`](https://github.com/shogo82148/androidbinary) decodes the binary XML (AXML) format to plain XML text, then `encoding/xml` |
+
+## Helm charts and Kustomize
+
+Charts and overlays are rendered before the Kubernetes checks run, so findings describe what would actually be applied, not template source or a base that an overlay patches.
+
+- **Helm:** every chart is rendered as `helm template` would, with its own `values.yaml`, release name `release` in namespace `default`, and default capabilities. Vendored subcharts (directories or `.tgz` under `charts/`) render with their parent, and dependency `condition`s apply. Lint mode is used, so a `required` value with no default doesn't stop the render (the field just renders empty). Library charts are skipped. A finding points at the template that produced it (`charts/db/templates/statefulset.yaml`, or `charts/db-1.0.0.tgz!/templates/...` for a packaged subchart), and its message says it was rendered with the chart's default values. Files under a chart's `templates/` and `charts/` aren't checked as plain YAML.
+- **Kustomize:** every top-level kustomization (one no other kustomization uses as a base) is built as `kustomize build` would, with plugins off. A finding points at the file the resource came from (the base `deployment.yaml`), and its message names the overlay that built it. A base used by two overlays is checked once per overlay, so a patch that hardens one overlay clears that overlay's findings only. Files a kustomization pulls in (resources, bases, patches) aren't checked as plain YAML on their own, so a partial patch isn't mistaken for a full manifest.
+- **No network:** a kustomization with a remote resource (`https://...`, `git@...`, `github.com/...`) isn't built, since ojo never downloads anything. Its local files are checked as plain manifests, with a warning on stderr. The same fallback, with a warning, applies to a kustomization that fails to build and a chart that fails to render.
+- **Not supported:** values files other than the chart's own `values.yaml` (no `-f`/`--set`), Kustomize's `helmCharts` field (it needs the `helm` binary), and Helm's `lookup` (it always returns empty, as in `helm template`).
 
 Every `*.yaml`/`*.yml` file is tried as both a Kubernetes manifest and a CloudFormation template; each is a no-op on a file that doesn't look like its format (missing `apiVersion`+`kind`, or no CloudFormation-shaped `Resources`), so there's no real ambiguity cost to trying both. Every `*.json` file is similarly tried as both a CloudFormation template and an MCP config.
 
@@ -141,10 +152,10 @@ Hardcoded secrets in `SKILL.md` also aren't a separate check — `.md` is alread
 !!! note "Far short of a Rego/OPA engine"
     There's no data-driven policy language here — each check is a small Go function, same idiom as the manifest parsers (adding a check means writing a function, not authoring a policy file). That keeps ojo a single dependency-light binary, but it will never match the breadth of a rule engine like Trivy's (~1000+ checks across AWS/Azure/GCP/Kubernetes/CloudFormation). Expect real gaps even with AWS/Azure/GCP/CloudFormation all covered — this is resource-type breadth on the most common misconfigurations, not exhaustive policy coverage.
 
-!!! note "Kubernetes checks read raw manifests only"
-    No Helm template rendering, no Kustomize overlay resolution.
+!!! note "Helm renders with default values only"
+    Charts render with their own `values.yaml`. Environment-specific values files and `--set` overrides aren't applied. See [Helm charts and Kustomize](#helm-charts-and-kustomize).
 
-!!! note "No Azure ARM (native JSON) templates, Ansible, or Helm charts"
+!!! note "No Azure ARM (native JSON) templates or Ansible"
     Azure coverage here is the `azurerm` Terraform provider, not native ARM/Bicep templates.
 
 !!! note "Prompt-injection/tool-poisoning detection is a phrase list, not a classifier"
