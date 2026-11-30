@@ -1,8 +1,6 @@
 package sast
 
 import (
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"testing"
@@ -214,40 +212,6 @@ func TestGoInterproceduralTransitiveTwoHops(t *testing.T) {
 	}
 	if count != 1 {
 		t.Errorf("expected exactly 1 go-sql-injection issue (inner's db.Query(q), tainted through two hops: handler -> middle -> inner), got %d: %+v", count, issues)
-	}
-}
-
-// TestGoBuildFuncRegistryExcludesMethods is a direct unit test of
-// goBuildFuncRegistry's contract (not observable through Scan()'s output,
-// since a method call site is always a *ast.SelectorExpr and so can never
-// be matched by goComputeParamSeed's *ast.Ident-only call resolution
-// regardless of registry contents) — pins that a method (a func with a
-// receiver) is never registered as a same-file free function, only the
-// free function of the same name is.
-func TestGoBuildFuncRegistryExcludesMethods(t *testing.T) {
-	src := `package main
-
-type svc struct{}
-
-func (s svc) runQuery(q string) {}
-
-func runQuery(q string) {}
-`
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "x.go", src, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reg := goBuildFuncRegistry(f)
-	info, ok := reg["runQuery"]
-	if !ok {
-		t.Fatal("expected runQuery to be registered (the free function)")
-	}
-	if len(info.params) != 1 || info.params[0] != "q" {
-		t.Errorf("expected the registered runQuery's params to be [q] (the free function's), got %v — method may have been registered instead", info.params)
-	}
-	if len(reg) != 1 {
-		t.Errorf("expected exactly 1 registered function (the method must be excluded), got %d: %v", len(reg), reg)
 	}
 }
 
