@@ -41,7 +41,7 @@ ojo is young. This page is the honest, unvarnished list of what it doesn't do ye
 
 - **Config file (`.ojo.yaml`) covers `scanners`, `format`, `fail-on`, quality thresholds, and the license policy only** — see [Configuration](guide/configuration.md#config-file-ojoyaml). No hierarchical/per-directory config resolution — one file, looked up in the current directory only.
 - **One exit code for "findings" and "scan failed"** — both are `1`. `--fail-on` controls which severities count as findings.
-- **No full CI integration guides yet.** The pieces exist — `-f sarif` for GitHub code scanning (example step in [Configuration](guide/configuration.md#-f-format)), `-g` for GitLab's Security Dashboard ([CLI Reference](reference/cli.md#-g-gitlab)), and a [`colibrisec/ojo-action`](https://github.com/colibrisec/ojo-action) GitHub Action — but there isn't a written end-to-end tutorial.
+- **[CI Setup](guide/ci.md)** covers GitHub Actions (ojo-action or a plain step), GitLab CI and other systems. ojo-action's `fail-on-findings` input fails on any finding; it doesn't take a severity threshold yet.
 
 ---
 
