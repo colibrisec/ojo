@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/colibrisec/ojo/internal/image"
 	"github.com/colibrisec/ojo/internal/kev"
 	"github.com/colibrisec/ojo/internal/model"
 )
@@ -43,8 +44,8 @@ func stubPodResolve(t *testing.T, fn func([]model.Package) ([]model.Package, int
 func stubImageScan(t *testing.T, pkgs []model.Package, osLabel string, err error) {
 	t.Helper()
 	old := imageScan
-	imageScan = func(ctx context.Context, ref, platform string) ([]model.Package, string, error) {
-		return pkgs, osLabel, err
+	imageScan = func(ctx context.Context, ref string, opts image.Options) (image.Result, error) {
+		return image.Result{Packages: pkgs, OS: osLabel}, err
 	}
 	t.Cleanup(func() { imageScan = old })
 }

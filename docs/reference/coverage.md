@@ -32,7 +32,7 @@ What ojo can actually scan today.
 | Amazon Linux (2, 2023) | rpm | ✅ Checked against Amazon's own advisories, core repository only |
 | Fedora / CentOS / Oracle Linux / SUSE / Amazon Linux 1 / other rpm-based | rpm | ⚠️ Packages are read (`-f sbom` works), but ojo has no advisories it can match for these, so a vulnerability scan is refused with a clear error rather than reporting a misleading zero |
 
-`ojo image` also reports vulnerable Node.js packages installed in the image, found through `node_modules/<package>/package.json` (including the npm bundled with Node.js base images). Other language runtimes are not scanned inside images yet. A `scratch`-style image with no OS at all is scanned for Node.js packages only. Images are pulled as `linux/amd64` unless `--platform` says otherwise.
+`ojo image` also reports vulnerable language packages installed in the image: npm, PyPI, Go (from binaries' build info, including the standard library), Maven (from JARs, nested ones included), RubyGems, Packagist and NuGet — see [Container Image: Language packages](../guide/target/container-image.md#language-packages). `--scanners secret` checks every layer, `ENV` and the build history for secrets. A `scratch`-style image with no OS at all is scanned for language packages only. Images are pulled as `linux/amd64` unless `--platform` says otherwise.
 
 ## IaC / misconfiguration formats
 

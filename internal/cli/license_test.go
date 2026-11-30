@@ -102,8 +102,8 @@ func TestImageCmd_LicenseFindingsSuppressedByIgnoreFile(t *testing.T) {
 }
 
 func TestImageCmd_UnknownScanner(t *testing.T) {
-	_, err := runImage(t, "--scanners", "secret", "alpine:latest")
-	if err == nil || !strings.Contains(err.Error(), `unknown scanner "secret" for ojo image`) {
+	_, err := runImage(t, "--scanners", "misconfig", "alpine:latest")
+	if err == nil || !strings.Contains(err.Error(), `unknown scanner "misconfig" for ojo image`) {
 		t.Errorf("expected an unknown-scanner error, got %v", err)
 	}
 }
