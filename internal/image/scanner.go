@@ -21,6 +21,9 @@ type Options struct {
 	// the image config's ENV and build history for secrets.
 	Secrets     SecretScanner
 	IsCandidate IsSecretCandidate
+	// Signatures, when set, verifies the image's cosign signatures and
+	// SLSA provenance under this policy.
+	Signatures *SignaturePolicy
 }
 
 // Result is what Scan found in an image.
@@ -33,10 +36,11 @@ type Result struct {
 // Scan pulls ref and reads its OS and language packages, and with
 // opts.Secrets its secrets.
 func Scan(ctx context.Context, ref string, opts Options) (Result, error) {
-	img, err := pullImage(ctx, ref, opts.Platform)
+	p, err := pullImage(ctx, ref, opts.Platform)
 	if err != nil {
 		return Result{}, fmt.Errorf("pulling %s: %w", ref, err)
 	}
+	img := p.img
 	if opts.Secrets != nil {
 		// Both passes read every layer; cache them on disk so they're
 		// downloaded once.
@@ -54,15 +58,19 @@ func Scan(ctx context.Context, ref string, opts Options) (Result, error) {
 		return Result{}, err
 	}
 	res := Result{Packages: pkgs, OS: osLabel}
+	if opts.Signatures != nil && len(p.digests) > 0 {
+		res.Issues = append(res.Issues, checkSignatures(p.ref, p.digests, p.opts, *opts.Signatures)...)
+	}
 	if opts.Secrets != nil {
 		isCandidate := opts.IsCandidate
 		if isCandidate == nil {
 			isCandidate = func(string) bool { return false }
 		}
-		res.Issues, err = scanSecrets(img, opts.Secrets, isCandidate)
+		secrets, err := scanSecrets(img, opts.Secrets, isCandidate)
 		if err != nil {
 			return Result{}, fmt.Errorf("scanning %s for secrets: %w", ref, err)
 		}
+		res.Issues = append(res.Issues, secrets...)
 	}
 	return res, nil
 }

@@ -23,7 +23,7 @@ func Root() *cobra.Command {
 		SilenceUsage:  true,
 		Long: `ojo is a security scanner for dependencies, secrets, misconfig, and code.
 
-Scanners (--scanners, comma-separated; ojo image takes vuln, license and secret, ojo sbom vuln and license):
+Scanners (--scanners, comma-separated; ojo image takes vuln, license, secret and signature, ojo sbom vuln and license):
   vuln       known CVEs in dependency manifests (default)
   secret     hardcoded credentials, API keys, tokens
   misconfig  Dockerfile / Kubernetes / Terraform / CloudFormation / MCP / skill / APK misconfiguration

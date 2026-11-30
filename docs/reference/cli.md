@@ -4,7 +4,7 @@
 $ ojo --help
 ojo is a security scanner for dependencies, secrets, misconfig, and code.
 
-Scanners (--scanners, comma-separated; ojo image takes vuln, license and secret, ojo sbom vuln and license):
+Scanners (--scanners, comma-separated; ojo image takes vuln, license, secret and signature, ojo sbom vuln and license):
   vuln       known CVEs in dependency manifests (default)
   secret     hardcoded credentials, API keys, tokens
   misconfig  Dockerfile / Kubernetes / Terraform / CloudFormation / MCP / skill / APK misconfiguration
@@ -35,12 +35,12 @@ Available Commands:
   completion  Generate the autocompletion script for the specified shell
   fs          Scan a filesystem path for vulnerabilities, secrets, and misconfiguration
   help        Help about any command
-  image       Scan a container image for vulnerable OS and language packages, and secrets
+  image       Scan a container image for vulnerable packages, secrets, and signatures
   sbom        Scan the packages listed in a CycloneDX or SPDX SBOM for vulnerabilities
 
 Flags:
-  -h, --help      help for ojo
-  -v, --version   version for ojo
+  -h, --help[=true|false]      help for ojo
+  -v, --version[=true|false]   version for ojo
 
 Use "ojo [command] --help" for more information about a command.
 ```
@@ -61,21 +61,21 @@ Usage:
   ojo fs [path] [flags]
 
 Flags:
-      --config string              path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
-      --cyclonedx-version string   CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
-  -f, --format string              output format: table, json, sbom, spdx, sarif, vex (default "table")
-  -g, --gitlab                     write GitLab-compatible security reports (gl-dependency-scanning-report.json, gl-sast-report.json, gl-secret-detection-report.json, gl-sbom-report.cdx.json) instead of -f/--format output; runs the vuln, secret, misconfig, and sast scanners, plus quality (and gl-code-quality-report.json) when --scanners or .ojo.yaml includes it
-  -h, --help                       help for fs
-      --ignore-file string         path to a .ojoignore file (default: .ojoignore in the current directory, if present)
-      --kev                        flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code
-      --no-license-lookup          don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
-      --respect-gitignore          skip untracked files that git ignores (e.g. build output, coverage reports); no effect outside a git repository
-      --rules-dir string           directory of custom *.yaml SAST rules (default: <path>/.ojo/rules, if present); runs alongside --scanners sast
-      --sarif-omit-suppressed      omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
-      --scanners string            comma-separated scanners to run: vuln, secret, misconfig, sast, quality, license (default "vuln")
-      --secret-git-history         also scan git commit history (current branch) for secrets that were committed and later removed; requires root to be a git repository
-      --secret-rules-file string   path to a YAML file of additional secret rules (same shape as the built-in rules), run alongside --scanners secret
-      --vex-file string            path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
+      --config string                        path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
+      --cyclonedx-version string             CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
+  -f, --format string                        output format: table, json, sbom, spdx, sarif, vex (default "table")
+  -g, --gitlab[=true|false]                  write GitLab-compatible security reports (gl-dependency-scanning-report.json, gl-sast-report.json, gl-secret-detection-report.json, gl-sbom-report.cdx.json) instead of -f/--format output; runs the vuln, secret, misconfig, and sast scanners, plus quality (and gl-code-quality-report.json) when --scanners or .ojo.yaml includes it
+  -h, --help[=true|false]                    help for fs
+      --ignore-file string                   path to a .ojoignore file (default: .ojoignore in the current directory, if present)
+      --kev[=true|false]                     flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code
+      --no-license-lookup[=true|false]       don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
+      --respect-gitignore[=true|false]       skip untracked files that git ignores (e.g. build output, coverage reports); no effect outside a git repository
+      --rules-dir string                     directory of custom *.yaml SAST rules (default: <path>/.ojo/rules, if present); runs alongside --scanners sast
+      --sarif-omit-suppressed[=true|false]   omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
+      --scanners string                      comma-separated scanners to run: vuln, secret, misconfig, sast, quality, license (default "vuln")
+      --secret-git-history[=true|false]      also scan git commit history (current branch) for secrets that were committed and later removed; requires root to be a git repository
+      --secret-rules-file string             path to a YAML file of additional secret rules (same shape as the built-in rules), run alongside --scanners secret
+      --vex-file string                      path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
 ```
 
 `path` defaults to `.` (the current directory) if omitted.
@@ -154,23 +154,28 @@ Usage:
   ojo image [ref] [flags]
 
 Flags:
-      --config string              path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
-      --cyclonedx-version string   CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
-  -f, --format string              output format: table, json, sbom, spdx, sarif, vex (default "table")
-  -h, --help                       help for image
-      --ignore-file string         path to a .ojoignore file (default: .ojoignore in the current directory, if present)
-      --kev                        flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code
-      --no-license-lookup          don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
-      --platform string            image platform to pull as os/arch, e.g. linux/arm64 (default: linux/amd64)
-      --sarif-omit-suppressed      omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
-      --scanners string            comma-separated scanners to run: vuln, license, secret (default "vuln")
-      --secret-rules-file string   path to a YAML file of additional secret rules (same shape as the built-in set), run alongside --scanners secret
-      --vex-file string            path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
+      --certificate-identity string             with --scanners signature: required signer identity (certificate SAN, e.g. an email or workflow URL), as cosign verify
+      --certificate-identity-regexp string      with --scanners signature: regular expression the signer identity must match
+      --certificate-oidc-issuer string          with --scanners signature: required OIDC issuer of the signer, e.g. https://token.actions.githubusercontent.com
+      --certificate-oidc-issuer-regexp string   with --scanners signature: regular expression the OIDC issuer must match
+      --config string                           path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
+      --cyclonedx-version string                CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
+  -f, --format string                           output format: table, json, sbom, spdx, sarif, vex (default "table")
+  -h, --help[=true|false]                       help for image
+      --ignore-file string                      path to a .ojoignore file (default: .ojoignore in the current directory, if present)
+      --kev[=true|false]                        flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code
+      --no-license-lookup[=true|false]          don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
+      --platform string                         image platform to pull as os/arch, e.g. linux/arm64 (default: linux/amd64)
+      --sarif-omit-suppressed[=true|false]      omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
+      --scanners string                         comma-separated scanners to run: vuln, license, secret, signature (default "vuln")
+      --secret-rules-file string                path to a YAML file of additional secret rules (same shape as the built-in set), run alongside --scanners secret
+      --signature-key string                    with --scanners signature: path to a PEM public key the image must be signed with (cosign sign --key); default is keyless Sigstore verification
+      --vex-file string                         path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
 ```
 
 `ref` is required — any reference `docker pull` would accept (`nginx:1.25`, `myregistry.example.com/app:latest`, `python@sha256:...`).
 
-`--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default), `license` and `secret`; see [License scanner](../guide/scanner/license.md) and [Container Image: Secrets](../guide/target/container-image.md#secrets). `--secret-rules-file` adds secret rules, as on `ojo fs`.
+`--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default), `license`, `secret` and `signature`; see [License scanner](../guide/scanner/license.md), [Container Image: Secrets](../guide/target/container-image.md#secrets) and [Container Image: Signatures and provenance](../guide/target/container-image.md#signatures-and-provenance). `--signature-key` and the `--certificate-*` flags set the signature policy. `--secret-rules-file` adds secret rules, as on `ojo fs`.
 
 ### `--platform`
 
@@ -183,16 +188,16 @@ Usage:
   ojo sbom [file] [flags]
 
 Flags:
-      --config string              path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
-      --cyclonedx-version string   CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
-  -f, --format string              output format: table, json, sbom, spdx, sarif, vex (sbom and spdx convert the input) (default "table")
-  -h, --help                       help for sbom
-      --ignore-file string         path to a .ojoignore file (default: .ojoignore in the current directory, if present)
-      --kev                        flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code
-      --no-license-lookup          don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
-      --sarif-omit-suppressed      omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
-      --scanners string            comma-separated scanners to run: vuln, license (default "vuln")
-      --vex-file string            path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
+      --config string                        path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
+      --cyclonedx-version string             CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
+  -f, --format string                        output format: table, json, sbom, spdx, sarif, vex (sbom and spdx convert the input) (default "table")
+  -h, --help[=true|false]                    help for sbom
+      --ignore-file string                   path to a .ojoignore file (default: .ojoignore in the current directory, if present)
+      --kev[=true|false]                     flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code
+      --no-license-lookup[=true|false]       don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
+      --sarif-omit-suppressed[=true|false]   omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
+      --scanners string                      comma-separated scanners to run: vuln, license (default "vuln")
+      --vex-file string                      path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
 ```
 
 Reads a CycloneDX (JSON or XML) or SPDX 2.x JSON SBOM and checks the packages it lists, the same way `ojo image` checks an image's packages. See [SBOM target](../guide/target/sbom.md) for how entries are matched and what gets skipped. With `-f sbom` or `-f spdx` it converts the SBOM instead of scanning it.

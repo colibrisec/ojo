@@ -35,7 +35,7 @@ ojo is young. This page is the honest, unvarnished list of what it doesn't do ye
 ## Supply chain
 
 - SBOM output is CycloneDX JSON (`--cyclonedx-version` selects the spec version) or SPDX 2.3 JSON — no SPDX 3.0 or tag-value. `ojo sbom` scans CycloneDX and SPDX 2.x JSON SBOMs, but only entries with a purl it can map to an ecosystem it checks; SBOM-specific metadata (dependency graph, hashes, VEX embedded in a CycloneDX document) is ignored.
-- No signature verification, no attestation, no Rekor integration.
+- `ojo image --scanners signature` verifies cosign signatures (keyless through Sigstore's Fulcio and Rekor, or a public key) and SLSA provenance attestations. No Notary v2 / Docker Content Trust, and no signature checks for `ojo fs` or `ojo sbom` inputs.
 
 ## Operations
 
