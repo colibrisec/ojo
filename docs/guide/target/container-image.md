@@ -64,6 +64,32 @@ Not read: Rust binaries (no `cargo auditable` support yet), Java JARs without `p
 
 Findings in the config and history report the file as `<image config: ENV>` or `<image history>` and the line as the entry's position. Values are never printed.
 
+## Signatures and provenance
+
+`--scanners signature` checks that the image is signed with [cosign](https://github.com/sigstore/cosign) and has SLSA build provenance, verifying both with [sigstore-go](https://github.com/sigstore/sigstore-go):
+
+- **Where signatures are looked up:** cosign's `sha256-<digest>.sig` and `.att` tags, and Sigstore bundles attached as OCI referrers (cosign's newer bundle format). Both the reference's own digest and the platform manifest's are checked, since multi-arch images are usually signed at the index.
+- **Keyless (default):** the certificate must chain to Sigstore's Fulcio, carry a signed certificate timestamp, and be in the Rekor transparency log. Sigstore's trust root is fetched over TUF and cached in `~/.sigstore`, or kept in memory if that isn't writable.
+- **With a key:** `--signature-key cosign.pub` requires a signature from that key (`cosign sign --key`), with or without a Rekor entry.
+- **Signer identity:** `--certificate-identity`/`--certificate-identity-regexp` and `--certificate-oidc-issuer`/`--certificate-oidc-issuer-regexp` pin who must have signed, as in `cosign verify`. Without them, any valid Sigstore signature passes, and the signer is printed on stderr so you can pin it.
+- **Provenance:** an in-toto attestation with an `https://slsa.dev/provenance/` predicate, for this image's digest, verified the same way.
+
+| Rule | Severity | When |
+|---|---|---|
+| `image-unsigned` | MEDIUM | No cosign signature found |
+| `image-signature-invalid` | HIGH | Signatures found, none verifies (wrong key, broken chain, missing log entry, or signed for another digest) |
+| `image-signer-mismatch` | HIGH | A signature verifies, but not from the pinned identity or issuer; the message names the actual signer |
+| `image-no-provenance` | LOW | No SLSA provenance attestation that verifies |
+
+```console
+$ ojo image --scanners signature \
+    --certificate-identity-regexp '^https://github.com/myorg/' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    ghcr.io/myorg/app:1.4.0
+```
+
+Notary v2 / Docker Content Trust signatures aren't checked.
+
 ## Platform
 
 Images are pulled as `linux/amd64` by default. Pass `--platform os/arch` to pull a different platform of a multi-arch image:
@@ -93,6 +119,7 @@ $ ojo image nginx:1.25
 $ ojo image -f sbom myregistry.example.com/app:latest
 $ ojo image --kev -f sarif nginx:1.25 > image.sarif
 $ ojo image --scanners vuln,secret --fail-on high myregistry.example.com/app:latest
+$ ojo image --scanners vuln,signature --signature-key cosign.pub myregistry.example.com/app:latest
 ```
 
 ## See also

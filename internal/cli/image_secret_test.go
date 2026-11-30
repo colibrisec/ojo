@@ -78,3 +78,30 @@ func TestImageCmd_SecretsInImageWithoutPackages(t *testing.T) {
 		t.Errorf("want the secret reported, got %v: %s", err, out)
 	}
 }
+
+func TestImageCmd_SignatureFlags(t *testing.T) {
+	opts := captureImageScan(t, nil)
+	key := filepath.Join(t.TempDir(), "cosign.pub")
+	os.WriteFile(key, []byte("-----BEGIN PUBLIC KEY-----\n-----END PUBLIC KEY-----\n"), 0o644)
+	if _, err := runImage(t, "--scanners", "signature", "--signature-key", key,
+		"--certificate-identity", "me@example.com", "--certificate-identity-regexp", "^me@",
+		"--certificate-oidc-issuer", "https://issuer", "--certificate-oidc-issuer-regexp", "^https://", "app:1"); err != nil {
+		t.Fatal(err)
+	}
+	p := opts.Signatures
+	if p == nil || !strings.Contains(string(p.KeyPEM), "PUBLIC KEY") || p.Identity != "me@example.com" || p.IdentityRegexp != "^me@" ||
+		p.Issuer != "https://issuer" || p.IssuerRegexp != "^https://" || p.Note == nil {
+		t.Errorf("signature policy not wired: %+v", p)
+	}
+
+	if _, err := runImage(t, "--scanners", "signature", "--signature-key", filepath.Join(t.TempDir(), "missing.pub"), "app:1"); err == nil || !strings.Contains(err.Error(), "--signature-key") {
+		t.Errorf("expected a key read error, got %v", err)
+	}
+	if _, err := runImage(t, "--certificate-identity", "me@example.com", "app:1"); err == nil || !strings.Contains(err.Error(), "--scanners signature") {
+		t.Errorf("expected an error for signature flags without the scanner, got %v", err)
+	}
+	opts = captureImageScan(t, nil)
+	if _, err := runImage(t, "app:1"); err != nil || opts.Signatures != nil {
+		t.Errorf("signature checks should be off by default: %v %+v", err, opts.Signatures)
+	}
+}

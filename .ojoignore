@@ -1,3 +1,4 @@
 # <id> <path-glob>  # reason (expires: YYYY-MM-DD)
 dockerfile-no-healthcheck  Dockerfile  # one-shot CLI, no long-running process to health-check
 go-weak-hash               internal/cocoapods/cocoapods.go  # MD5 is the CocoaPods CDN's directory-sharding scheme, not a security use; no other hash locates the file
+GO-2026-5932               go.mod  # golang.org/x/crypto/openpgp is imported only by sigstore-go's test helper (pkg/testing/ca), not compiled into ojo (expires: 2027-03-01)
