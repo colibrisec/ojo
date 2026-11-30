@@ -9,12 +9,14 @@ Drop a `.ojo.yaml` in the directory you run ojo from to set defaults without rep
 ```yaml
 scanners: vuln,secret,misconfig,sast
 format: sarif
+fail-on: high
 ```
 
 | Key | Mirrors | Applies to |
 |---|---|---|
 | `scanners` | `--scanners` | `ojo fs` only |
 | `format` | `-f`/`--format` | every command |
+| `fail-on` | `--fail-on` | every command |
 | `quality` | — | `ojo fs`; the quality scanner's thresholds, see [Code Quality](scanner/quality.md#rules) |
 | `license` | — | `ojo fs`; the license scanner's policy, see [License](scanner/license.md#policy) |
 

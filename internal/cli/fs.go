@@ -38,6 +38,7 @@ func fsCmd() *cobra.Command {
 	var respectGitignore bool
 	var sarifOmitSuppressed bool
 	var noLicenseLookup bool
+	var failOn string
 
 	cmd := &cobra.Command{
 		Use:   "fs [path]",
@@ -52,6 +53,10 @@ func fsCmd() *cobra.Command {
 			cfg, err := config.Load(configPath)
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
+			}
+			failOnLevel, err := resolveFailOn(failOn, cmd.Flags().Changed("fail-on"), cfg.FailOn)
+			if err != nil {
+				return err
 			}
 			if cfg.Format != "" && !cmd.Flags().Changed("format") {
 				format = cfg.Format
@@ -256,7 +261,7 @@ func fsCmd() *cobra.Command {
 				}
 			}
 
-			if len(rep.Findings) > 0 || len(rep.Issues) > 0 {
+			if failsThreshold(failOnLevel, rep.Findings, rep.Issues) {
 				return ErrFindingsFound // non-zero exit on findings, matches trivy/CI scanner convention
 			}
 			return nil
@@ -265,6 +270,7 @@ func fsCmd() *cobra.Command {
 
 	cmd.Flags().StringVarP(&format, "format", "f", "table", "output format: table, json, sbom, spdx, sarif, vex")
 	cmd.Flags().StringVar(&scanners, "scanners", "vuln", "comma-separated scanners to run: vuln, secret, misconfig, sast, quality, license")
+	cmd.Flags().StringVar(&failOn, "fail-on", "any", failOnUsage)
 	cmd.Flags().StringVar(&configPath, "config", "", "path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)")
 	cmd.Flags().BoolVarP(&gitlab, "gitlab", "g", false, "write GitLab-compatible security reports (gl-dependency-scanning-report.json, gl-sast-report.json, gl-secret-detection-report.json, gl-sbom-report.cdx.json) instead of -f/--format output; runs the vuln, secret, misconfig, and sast scanners, plus quality (and gl-code-quality-report.json) when --scanners or .ojo.yaml includes it")
 	cmd.Flags().StringVar(&rulesDir, "rules-dir", "", "directory of custom *.yaml SAST rules (default: <path>/.ojo/rules, if present); runs alongside --scanners sast")
