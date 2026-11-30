@@ -449,11 +449,11 @@ func checkPyOpenRedirect(root *gts.Node, src []byte, path string) []model.Issue 
 	for _, m := range pyRedirectCallQuery.ExecuteNode(root, pyLang, src) {
 		caps := capMap(m)
 		arg := caps["arg"]
-		if !pyIsDynamicString(arg, src) && !pyTaintedArg(arg, src) {
+		if !redirectOpen(pyURL.pieces(arg, src, 0)) {
 			continue
 		}
 		issues = append(issues, pyIssueAt("py-open-redirect", "MEDIUM", path,
-			"Redirect target built from request data", "redirect(...) argument is derived from request input (directly, or through a local variable) rather than a literal/allowlisted URL",
+			"Redirect target built from request data", "redirect(...)"+redirectOpenMessage,
 			caps["call"]))
 	}
 	return issues

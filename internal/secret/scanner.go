@@ -106,6 +106,9 @@ func ScanContent(path string, data []byte, rules []Rule) []model.Issue {
 			if isTestFile && looksLikePlaceholder(m) {
 				continue
 			}
+			if r.ID == "db-connection-string" && isDevDSN(line, path) {
+				continue
+			}
 			issues = append(issues, model.Issue{
 				Scanner:  "secret",
 				RuleID:   r.ID,

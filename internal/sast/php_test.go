@@ -86,7 +86,7 @@ func TestPHPScanNoFalsePositiveOnLiteralCommand(t *testing.T) {
 const phpNewRules = `<?php
 
 function go($userInput) {
-    header("Location: " . $userInput);
+    header("Location: " . $_GET["next"]);
     header("Location: /home");
     header("Access-Control-Allow-Origin: *");
     header("Content-Type: application/json");
