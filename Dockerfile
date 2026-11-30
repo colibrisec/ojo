@@ -17,4 +17,5 @@ RUN apk add --no-cache ca-certificates
 FROM scratch
 COPY --from=certs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/ojo /ojo
+USER 65532:65532
 ENTRYPOINT ["/ojo"]
