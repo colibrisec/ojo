@@ -8,7 +8,13 @@ name: release
 on:
   schedule:
     - cron: "0 0 1 * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version part to bump (minor redoes a failed monthly release)"
+        type: choice
+        options: [patch, minor]
+        default: patch
 
 permissions:
   contents: write
@@ -31,7 +37,7 @@ jobs:
           patch="${latest##*.}"
           minor="${minor:-0}"
           patch="${patch:-0}"
-          if [ "${{ github.event_name }}" = "schedule" ]; then
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.bump }}" = "minor" ]; then
             minor=$(( minor + 1 ))
             patch=0
           else
@@ -101,7 +107,7 @@ jobs:
           go-version: "1.26"
           check-latest: true
       - name: Install nfpm
-        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0
       - uses: actions/download-artifact@v8
         with:
           pattern: "ojo_linux_*"
