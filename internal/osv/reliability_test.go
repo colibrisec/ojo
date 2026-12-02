@@ -106,3 +106,20 @@ func TestScanFollowsPageTokens(t *testing.T) {
 		t.Fatalf("want both pages' advisories, got %+v", findings)
 	}
 }
+
+func TestScanSkipsWithdrawnAdvisories(t *testing.T) {
+	fakeOSV(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/querybatch") {
+			writeBatch(w, "GHSA-1")
+			return
+		}
+		w.Write([]byte(`{"id":"GHSA-1","withdrawn":"2025-10-30T05:25:20Z"}`))
+	})
+	findings, err := Scan(context.Background(), pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 0 {
+		t.Errorf("a withdrawn advisory is not a finding, got %+v", findings)
+	}
+}

@@ -179,9 +179,12 @@ func Scan(ctx context.Context, pkgs []model.Package) ([]model.Finding, error) {
 		}
 		f := model.Finding{Package: pkgs[i]}
 		for _, id := range ids {
-			if d, ok := details[id]; ok {
+			if d, ok := details[id]; ok && d.Withdrawn == "" {
 				f.Vulns = append(f.Vulns, toVulnerability(d, pkgs[i]))
 			}
+		}
+		if len(f.Vulns) == 0 {
+			continue
 		}
 		f.Vulns = dedupeVulns(f.Vulns)
 		findings = append(findings, f)
