@@ -111,6 +111,135 @@ func phpRootedAtSuperglobal(n *gts.Node, src []byte) bool {
 	}
 }
 
+// phpRequestNoInput are request methods that don't return client input.
+var phpRequestNoInput = map[string]bool{
+	"user": true, "has": true, "hasFile": true, "filled": true, "missing": true, "isMethod": true,
+	"is": true, "ajax": true, "wantsJson": true, "expectsJson": true, "routeIs": true, "session": true,
+	"isSecure": true, "isJson": true, "method": true, "getMethod": true,
+}
+
+// phpFrameworkSource matches request input read through a framework:
+// $request->input('x') and $request->query->get('x') (Laravel, Symfony),
+// $this->request->getPost('x') (CodeIgniter), request('x'), Request::input('x'),
+// Input::get('x').
+func phpFrameworkSource(n *gts.Node, src []byte) bool {
+	text := strings.Join(strings.Fields(string(n.Text(src))), "")
+	switch n.Type(phpLang) {
+	case "member_call_expression":
+		for _, root := range []string{"$request->", "$req->", "$this->request->"} {
+			rest, ok := strings.CutPrefix(text, root)
+			if !ok {
+				continue
+			}
+			meth, _, _ := strings.Cut(rest, "(")
+			meth, _, _ = strings.Cut(meth, "->")
+			return !phpRequestNoInput[meth]
+		}
+	case "function_call_expression":
+		return strings.HasPrefix(text, "request(") && text != "request()" || strings.HasPrefix(text, "input(") || strings.HasPrefix(text, "old(")
+	case "scoped_call_expression":
+		return strings.HasPrefix(text, "Request::") || strings.HasPrefix(text, "Input::")
+	}
+	return false
+}
+
+// phpSafeFuncs return a value that can't carry shell or SQL syntax.
+var phpSafeFuncs = map[string]bool{
+	"escapeshellarg": true, "escapeshellcmd": true, "intval": true, "floatval": true, "boolval": true,
+	"uniqid": true, "random_int": true, "rand": true, "mt_rand": true, "bin2hex": true, "md5": true,
+	"sha1": true, "hash": true, "crc32": true, "count": true, "strlen": true, "time": true,
+	"abs": true, "round": true, "max": true, "min": true, "quote": true,
+}
+
+// phpSafeValue reports whether n is built only from literals, constants,
+// numeric casts, escaping functions, UUID generators and local variables
+// assigned only such values.
+func phpSafeValue(n *gts.Node, src []byte, safeVars map[string]bool) bool {
+	if n == nil {
+		return false
+	}
+	if phpConstantPath(n, src) {
+		return true
+	}
+	switch n.Type(phpLang) {
+	case "integer", "float", "boolean", "null":
+		return true
+	case "variable_name":
+		return safeVars[string(n.Text(src))]
+	case "cast_expression":
+		t := strings.ToLower(strings.Join(strings.Fields(string(n.Text(src))), ""))
+		return strings.HasPrefix(t, "(int)") || strings.HasPrefix(t, "(integer)") || strings.HasPrefix(t, "(float)") || strings.HasPrefix(t, "(bool)")
+	case "parenthesized_expression":
+		return n.NamedChildCount() == 1 && phpSafeValue(n.NamedChild(0), src, safeVars)
+	case "binary_expression":
+		return phpSafeValue(n.ChildByFieldName("left", phpLang), src, safeVars) && phpSafeValue(n.ChildByFieldName("right", phpLang), src, safeVars)
+	case "encapsed_string":
+		for i := 0; i < n.NamedChildCount(); i++ {
+			c := n.NamedChild(i)
+			if c.Type(phpLang) != "string_content" && c.Type(phpLang) != "escape_sequence" && !phpSafeValue(c, src, safeVars) {
+				return false
+			}
+		}
+		return true
+	case "function_call_expression", "member_call_expression", "scoped_call_expression", "nullsafe_member_call_expression":
+		name := n.ChildByFieldName("name", phpLang)
+		if name == nil {
+			name = n.ChildByFieldName("function", phpLang)
+		}
+		if name == nil {
+			return false
+		}
+		fn := strings.ToLower(string(name.Text(src)))
+		if i := strings.LastIndexAny(fn, `\:`); i >= 0 {
+			fn = fn[i+1:]
+		}
+		// $uuid->toString(), Str::uuid(), Uuid::uuid4(): an identifier, not input.
+		if strings.Contains(strings.ToLower(string(n.Text(src))), "uuid") && !phpFrameworkSource(n, src) {
+			return true
+		}
+		return phpSafeFuncs[fn]
+	}
+	return false
+}
+
+// phpSafeVars lists the local variables in n's function that are only ever
+// assigned safe values.
+func phpSafeVars(n *gts.Node, src []byte) map[string]bool {
+	body := tsEnclosingBody(n, phpLang, phpFuncBoundary)
+	safe := map[string]bool{}
+	if body == nil {
+		return safe
+	}
+	unsafe := map[string]bool{}
+	for range 2 {
+		tsWalkWithinScope(body, phpLang, phpFuncBoundary, func(a *gts.Node) {
+			name, rhs, ok := phpAssignInfo(a, phpLang, src)
+			if !ok {
+				return
+			}
+			if phpSafeValue(rhs, src, safe) && !unsafe[name] {
+				safe[name] = true
+			} else {
+				unsafe[name] = true
+				delete(safe, name)
+			}
+		})
+	}
+	return safe
+}
+
+// phpInjectionSeverity is HIGH for request input, "" (not reported) for a
+// value that can't carry injected syntax, and LOW for other dynamic values.
+func phpInjectionSeverity(arg *gts.Node, src []byte) string {
+	if phpTaintedArg(arg, src) {
+		return "HIGH"
+	}
+	if !phpIsDynamicString(arg) || phpSafeValue(arg, src, phpSafeVars(arg, src)) {
+		return ""
+	}
+	return "LOW"
+}
+
 // phpIsEnvSource matches getenv(...) by raw text.
 func phpIsEnvSource(n *gts.Node, src []byte) bool {
 	if !envTaintSources {
@@ -139,7 +268,7 @@ func phpExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string]
 	if n == nil {
 		return false
 	}
-	if phpRootedAtSuperglobal(n, src) || phpIsEnvSource(n, src) {
+	if phpRootedAtSuperglobal(n, src) || phpIsEnvSource(n, src) || phpFrameworkSource(n, src) {
 		return true
 	}
 	switch n.Type(phpLang) {
@@ -231,14 +360,17 @@ func checkPHPCommandInjection(root *gts.Node, src []byte, path string) []model.I
 	var issues []model.Issue
 	for _, m := range phpCommandFuncQuery.ExecuteNode(root, phpLang, src) {
 		caps := phpCapMap(m)
-		if !phpIsDynamicString(caps["arg"]) && !phpTaintedArg(caps["arg"], src) {
+		sev := phpInjectionSeverity(caps["arg"], src)
+		if sev == "" {
 			continue
 		}
 		fname := string(caps["fname"].Text(src))
-		issues = append(issues, phpIssueAt("php-command-injection", "HIGH", path,
-			"Command built from a non-literal argument",
-			fname+"() argument is built via string concatenation or interpolation instead of a literal, or is a local variable derived from a superglobal/env input",
-			caps["call"]))
+		msg := fname + "() runs a command built from request input; pass each value through escapeshellarg() or avoid the shell"
+		if sev == "LOW" {
+			msg = fname + "() runs a command built from a variable; check it can't carry user input, or pass it through escapeshellarg()"
+		}
+		issues = append(issues, phpIssueAt("php-command-injection", sev, path,
+			"Command built from a non-literal argument", msg, caps["call"]))
 	}
 	return issues
 }
@@ -249,13 +381,17 @@ func checkPHPSQLInjection(root *gts.Node, src []byte, path string) []model.Issue
 	var issues []model.Issue
 	for _, m := range phpSQLMemberCallQuery.ExecuteNode(root, phpLang, src) {
 		caps := phpCapMap(m)
-		if !phpIsDynamicString(caps["arg"]) && !phpTaintedArg(caps["arg"], src) {
+		sev := phpInjectionSeverity(caps["arg"], src)
+		if sev == "" {
 			continue
 		}
-		issues = append(issues, phpIssueAt("php-sql-injection", "HIGH", path,
-			"SQL query built from a non-literal string",
-			"->"+string(caps["meth"].Text(src))+"(...) query argument is built via concatenation/interpolation instead of a prepared statement placeholder, or is a local variable derived from a superglobal/env input",
-			caps["call"]))
+		meth := "->" + string(caps["meth"].Text(src)) + "(...)"
+		msg := meth + " query is built from request input; use a prepared statement with placeholders"
+		if sev == "LOW" {
+			msg = meth + " query is built by concatenation or interpolation from a variable; use a prepared statement with placeholders unless the value is known safe"
+		}
+		issues = append(issues, phpIssueAt("php-sql-injection", sev, path,
+			"SQL query built from a non-literal string", msg, caps["call"]))
 	}
 	return issues
 }

@@ -81,3 +81,36 @@ show($_REQUEST['p']);
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestPHPInjectionPrecision(t *testing.T) {
+	got := scanFindings(t, map[string]string{"Repo.php": `<?php
+class Repo {
+    const SP = 'sp1';
+    public function save($pdo, $request, $dir) {
+        $pdo->exec('SAVEPOINT ' . self::SP);
+        $pdo->exec("RELEASE SAVEPOINT " . static::SP);
+        $id = Str::uuid()->toString();
+        exec('rm -rf /tmp/jobs/' . $id);
+        $path = storage_path('tmp/' . Uuid::uuid4());
+        exec("tar xf {$path}");
+        exec('convert ' . escapeshellarg($dir));
+        $n = (int) $request->input('n');
+        $pdo->query("SELECT * FROM t LIMIT " . $n);
+        $pdo->query("SELECT * FROM t WHERE name = '" . $request->input('name') . "'");
+        $q = $request->query->get('q');
+        system("grep " . $q . " /var/log/app.log");
+        $pdo->query("SELECT * FROM " . $table);
+        exec('rm -rf ' . $dir);
+    }
+}
+`}, "php-")
+	want := []string{
+		"Repo.php:14 php-sql-injection HIGH",
+		"Repo.php:16 php-command-injection HIGH",
+		"Repo.php:17 php-sql-injection LOW",
+		"Repo.php:18 php-command-injection LOW",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
