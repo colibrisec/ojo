@@ -144,3 +144,51 @@ func TestBaselineRoundTrip(t *testing.T) {
 		t.Errorf("want a pointer to --write-baseline, got %v", err)
 	}
 }
+
+func TestSummaryAndLoadErrors(t *testing.T) {
+	r := Result{Passed: false, NewOnly: true, Conditions: []Condition{{Name: "high findings", Actual: 2, Max: 0}, {Name: "unreviewed hotspots", Actual: 0, Max: 0, Passed: true}}}
+	if s := r.Summary(); s != "Quality gate failed (new findings only): high findings 2/0 FAILED, unreviewed hotspots 0/0 ok" {
+		t.Errorf("got %q", s)
+	}
+	if s := (Result{Passed: true}).Summary(); !strings.HasPrefix(s, "Quality gate passed:") {
+		t.Errorf("got %q", s)
+	}
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"nofp.yaml":    "reviews:\n  - status: safe\n    comment: c\n",
+		"expires.yaml": "reviews:\n  - fingerprint: x\n    status: safe\n    comment: c\n    expires: soon\n",
+		"bad.yaml":     "reviews: [\n",
+		"unknown.yaml": "reviews:\n  - fingerprint: x\n    status: safe\n    color: red\n",
+	} {
+		p := filepath.Join(dir, name)
+		write(t, p, body)
+		if _, err := Load(p); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+	p := filepath.Join(dir, "empty.yaml")
+	write(t, p, "")
+	if f, err := Load(p); err != nil || len(f.Reviews) != 0 {
+		t.Errorf("an empty file is no reviews: %v %v", f, err)
+	}
+	wd, _ := os.Getwd()
+	os.Chdir(dir)
+	defer os.Chdir(wd)
+	if f, err := Load(""); err != nil || len(f.Reviews) != 0 {
+		t.Errorf("a missing default file is no reviews: %v %v", f, err)
+	}
+	if err := Save("", File{Reviews: []Entry{{Fingerprint: "a", Status: Safe, Comment: "c"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := Load(""); err != nil || len(f.Reviews) != 1 {
+		t.Errorf("default path round trip: %v %v", f, err)
+	}
+	if !(Entry{Expires: "2020-01-01"}).Expired(time.Now()) || (Entry{}).Expired(time.Now()) {
+		t.Error("Expired")
+	}
+	noFile := []model.Issue{{RuleID: "r", File: "/nonexistent", Line: 3, Message: "m"}}
+	Fingerprint("", nil, noFile)
+	if noFile[0].Fingerprint == "" {
+		t.Error("an issue whose file can't be read still gets a fingerprint, from its message")
+	}
+}
