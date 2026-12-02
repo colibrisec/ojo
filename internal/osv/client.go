@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/colibrisec/ojo/internal/model"
 )
@@ -28,7 +32,8 @@ type batchQuery struct {
 		Name      string `json:"name"`
 		Ecosystem string `json:"ecosystem"`
 	} `json:"package"`
-	Version string `json:"version"`
+	Version   string `json:"version"`
+	PageToken string `json:"page_token,omitempty"`
 }
 
 type batchRequest struct {
@@ -39,6 +44,7 @@ type batchResultEntry struct {
 	Vulns []struct {
 		ID string `json:"id"`
 	} `json:"vulns"`
+	NextPageToken string `json:"next_page_token"`
 }
 
 type batchResult struct {
@@ -113,25 +119,46 @@ func Scan(ctx context.Context, pkgs []model.Package) ([]model.Finding, error) {
 	}
 
 	vulnIDs := make([][]string, len(pkgs))
-	for start := 0; start < len(queries); start += maxBatchSize {
-		end := min(start+maxBatchSize, len(queries))
-
-		var result batchResult
-		if err := post(ctx, apiBase+"/querybatch", batchRequest{Queries: queries[start:end]}, &result); err != nil {
-			return nil, fmt.Errorf("osv querybatch: %w", err)
-		}
-		for i, r := range result.Results {
-			if start+i >= len(owners) {
-				break
-			}
-			for _, pkg := range owners[start+i] {
-				for _, v := range r.Vulns {
-					if !slices.Contains(vulnIDs[pkg], v.ID) {
-						vulnIDs[pkg] = append(vulnIDs[pkg], v.ID)
-					}
+	record := func(qi int, r batchResultEntry) {
+		for _, pkg := range owners[qi] {
+			for _, v := range r.Vulns {
+				if !slices.Contains(vulnIDs[pkg], v.ID) {
+					vulnIDs[pkg] = append(vulnIDs[pkg], v.ID)
 				}
 			}
 		}
+	}
+	// OSV pages a query's results; the rest are fetched with its token.
+	pending := make([]int, len(queries))
+	for i := range pending {
+		pending[i] = i
+	}
+	tokens := map[int]string{}
+	for len(pending) > 0 {
+		var next []int
+		for start := 0; start < len(pending); start += maxBatchSize {
+			chunk := pending[start:min(start+maxBatchSize, len(pending))]
+			batch := make([]batchQuery, len(chunk))
+			for i, qi := range chunk {
+				batch[i] = queries[qi]
+				batch[i].PageToken = tokens[qi]
+			}
+			var result batchResult
+			if err := post(ctx, apiBase+"/querybatch", batchRequest{Queries: batch}, &result); err != nil {
+				return nil, fmt.Errorf("osv querybatch: %w", err)
+			}
+			for i, r := range result.Results {
+				if i >= len(chunk) {
+					break
+				}
+				record(chunk[i], r)
+				if r.NextPageToken != "" {
+					tokens[chunk[i]] = r.NextPageToken
+					next = append(next, chunk[i])
+				}
+			}
+		}
+		pending = next
 	}
 
 	idSet := map[string]struct{}{}
@@ -140,7 +167,10 @@ func Scan(ctx context.Context, pkgs []model.Package) ([]model.Finding, error) {
 			idSet[id] = struct{}{}
 		}
 	}
-	details := fetchDetails(ctx, idSet)
+	details, err := fetchDetails(ctx, idSet)
+	if err != nil {
+		return nil, err
+	}
 
 	var findings []model.Finding
 	for i, ids := range vulnIDs {
@@ -218,7 +248,12 @@ func summary(d vulnDetail) string {
 }
 
 func toVulnerability(d vulnDetail, pkg model.Package) model.Vulnerability {
-	v := model.Vulnerability{ID: preferredID(d), Summary: summary(d), Aliases: d.Aliases, Severity: "UNKNOWN"}
+	v := model.Vulnerability{ID: preferredID(d), Summary: summary(d), Severity: "UNKNOWN"}
+	for _, a := range append([]string{d.ID}, d.Aliases...) {
+		if a != v.ID && !slices.Contains(v.Aliases, a) {
+			v.Aliases = append(v.Aliases, a)
+		}
+	}
 	if len(d.Severity) > 0 {
 		v.CVSSVector = d.Severity[0].Score
 	}
@@ -238,14 +273,17 @@ func toVulnerability(d vulnDetail, pkg model.Package) model.Vulnerability {
 	return v
 }
 
-func fetchDetails(ctx context.Context, ids map[string]struct{}) map[string]vulnDetail {
+// fetchDetails fetches every advisory. One that still fails after retries
+// fails the scan: a missing advisory would otherwise read as a clean result.
+func fetchDetails(ctx context.Context, ids map[string]struct{}) (map[string]vulnDetail, error) {
 	out := make(map[string]vulnDetail, len(ids))
+	var failed []string
+	var firstErr error
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, detailConcurrency)
 
 	for id := range ids {
-		id := id
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
@@ -253,16 +291,34 @@ func fetchDetails(ctx context.Context, ids map[string]struct{}) map[string]vulnD
 			defer func() { <-sem }()
 
 			var d vulnDetail
-			if err := get(ctx, apiBase+"/vulns/"+id, &d); err != nil {
+			err := get(ctx, apiBase+"/vulns/"+id, &d)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				failed = append(failed, id)
+				if firstErr == nil {
+					firstErr = err
+				}
 				return
 			}
-			mu.Lock()
 			out[id] = d
-			mu.Unlock()
 		}()
 	}
 	wg.Wait()
-	return out
+	if len(failed) > 0 {
+		sort.Strings(failed)
+		const shown = 5
+		list := failed
+		if len(list) > shown {
+			list = list[:shown]
+		}
+		more := ""
+		if len(failed) > shown {
+			more = fmt.Sprintf(" and %d more", len(failed)-shown)
+		}
+		return nil, fmt.Errorf("osv: couldn't fetch %d advisories (%s%s): %w", len(failed), strings.Join(list, ", "), more, firstErr)
+	}
+	return out, nil
 }
 
 func post(ctx context.Context, url string, body, out any) error {
@@ -286,15 +342,71 @@ func get(ctx context.Context, url string, out any) error {
 	return do(req, out)
 }
 
+var retryDelay = 500 * time.Millisecond
+
+const maxAttempts = 5
+
+type statusError struct {
+	code int
+	body string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("unexpected status %d: %s", e.code, e.body)
+}
+
+func retryable(err error) bool {
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.code == http.StatusTooManyRequests || se.code >= 500
+	}
+	return !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+// do sends req, retrying network errors, 429s and 5xx responses with
+// exponential backoff (or the server's Retry-After).
 func do(req *http.Request, out any) error {
+	var body []byte
+	if req.Body != nil {
+		var err error
+		if body, err = io.ReadAll(req.Body); err != nil {
+			return err
+		}
+	}
+	delay := retryDelay
+	for attempt := 1; ; attempt++ {
+		if body != nil {
+			req.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		wait, err := doOnce(req, out)
+		if err == nil || attempt == maxAttempts || !retryable(err) {
+			return err
+		}
+		if wait <= 0 {
+			wait = delay
+		}
+		delay *= 2
+		select {
+		case <-req.Context().Done():
+			return req.Context().Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+func doOnce(req *http.Request, out any) (time.Duration, error) {
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("unexpected status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		var wait time.Duration
+		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
+			wait = min(time.Duration(s)*time.Second, 30*time.Second)
+		}
+		return wait, &statusError{resp.StatusCode, strings.TrimSpace(string(b))}
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return 0, json.NewDecoder(resp.Body).Decode(out)
 }
