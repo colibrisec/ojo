@@ -20,4 +20,5 @@ var ruleCWEs = map[string][]string{
 	"jwt":                       {"CWE-798"},
 	"db-connection-string":      {"CWE-798"},
 	"generic-secret-assignment": {"CWE-798"},
+	"bcrypt-hash":               {"CWE-798"},
 }

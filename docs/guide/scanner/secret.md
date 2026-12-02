@@ -1,6 +1,6 @@
 # Scanner: Secret
 
-Scans common configuration files for hardcoded credentials using a regex + keyword + entropy rule engine.
+Scans configuration files, and source files for the precise rules, for hardcoded credentials using a regex + keyword + entropy rule engine.
 
 Off by default — enable with `--scanners secret` (or combine: `--scanners vuln,secret`).
 
@@ -9,12 +9,13 @@ Off by default — enable with `--scanners secret` (or combine: `--scanners vuln
 Each rule has:
 
 - a **regex** the line must match
-- optional **keywords** — if set, the line must contain one (case-insensitive) before the regex even runs, keeping cheap generic rules fast and lower-noise
+- optional **keywords** — if set, the line must contain one (case-insensitive) outside the matched value, keeping cheap generic rules fast and lower-noise. A keyword inside the value doesn't count: a base64 hash in a lockfile contains `aws` now and then, and a JSON key such as `"completion_tokens"` isn't a token
 - an optional **minimum Shannon entropy** the matched text must clear, to filter out low-entropy false positives like `password = "changeme"`
+- an optional **scope**: `all` runs the rule on source files too; the default, `config`, runs it on configuration files only
 
-Only common configuration files are scanned — not every source file in the tree. This keeps noise and runtime down, since hardcoded secrets overwhelmingly land in config, not application code.
+The heuristic rules (generic assignments, the AWS secret key, JSON Web Tokens) run on configuration files only. The rules that match a credential's own format (AWS access key IDs, GitHub, Slack, Google, Stripe and npm tokens, private keys, database URLs with a password, bcrypt hashes) have scope `all` and also check source files: `.php`, `.py`, `.js`/`.mjs`/`.cjs`/`.ts`/`.jsx`/`.tsx`, `.go`, `.java`, `.kt`, `.scala`, `.rb`, `.cs`, `.swift`, `.rs`, C/C++, `.sql`, shell scripts, Terraform/HCL, `.gradle`, `.vue`, `.html`, `.twig`, `.erb`, `.ipynb`, `.txt`, `.sample` and `.dist`. Minified `.min.js` files and test source files (by the naming conventions below) are skipped, since test code is full of fixture credentials.
 
-Matched by extension: `.env` (and `.env.*`), `.yaml`, `.yml`, `.json`, `.toml`, `.ini`, `.cfg`, `.conf`, `.properties`, `.xml`, `.pem`, `.key`, `.md`.
+Configuration files are matched by extension: `.env` (and `.env.*`), `.yaml`, `.yml`, `.json`, `.toml`, `.ini`, `.cfg`, `.conf`, `.properties`, `.xml`, `.pem`, `.key`, `.md`.
 
 Matched by exact filename (case-insensitive): `Dockerfile`, `.npmrc`, `.pypirc`, `.netrc`, `.htpasswd`, `.git-credentials`, `.dockercfg`.
 
@@ -35,7 +36,7 @@ Both conditions are required. A real credential accidentally committed into a te
 
 The one exception that applies in any file: AWS's own documentation example credentials (`AKIAIOSFODNN7EXAMPLE` and its matching secret key) are never reported.
 
-## Built-in rules (14)
+## Built-in rules (15)
 
 | Rule | Severity |
 |---|---|
@@ -52,6 +53,7 @@ The one exception that applies in any file: AWS's own documentation example cred
 | Database connection string with embedded password | HIGH |
 | Slack Webhook URL | MEDIUM |
 | JSON Web Token | MEDIUM |
+| Hardcoded bcrypt password hash (`$2a$`/`$2b$`/`$2y$`) | MEDIUM |
 | Generic secret/password/token assignment (keyword+entropy gated, highest false-positive risk) | LOW |
 
 Rules are embedded in the binary (`internal/secret/default_rules.yaml`) — nothing to download or sync. Issues carry CWE IDs (e.g. CWE-798) in every output format.
@@ -68,13 +70,14 @@ rules:
     keywords: [acme_]     # optional
     minEntropy: 3.5       # optional
     severity: HIGH
+    scope: all            # optional: also check source files (default: config files only)
 ```
 
 ```console
 $ ojo fs --scanners secret --secret-rules-file ci/secret-rules.yaml .
 ```
 
-A custom rule `id` that collides with a built-in one is a load error. Custom rules add to the built-in set; there's no way to disable a built-in rule other than suppressing its findings.
+A regex with a named group `(?P<secret>...)` reports that group as the secret, for rules that need context around it; the built-in AWS secret key rule uses one to match only a whole 40-character run, not a slice of a longer hash. A custom rule `id` that collides with a built-in one is a load error. Custom rules add to the built-in set; there's no way to disable a built-in rule other than suppressing its findings.
 
 ## Git history (`--secret-git-history`)
 

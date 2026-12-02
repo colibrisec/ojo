@@ -20,6 +20,10 @@ type Rule struct {
 	Keywords    []string `yaml:"keywords"`
 	MinEntropy  float64  `yaml:"minEntropy"`
 	Severity    string   `yaml:"severity"`
+	// Scope "all" also runs the rule on source files; the default runs it
+	// only on configuration files. Set it on rules precise enough not to
+	// fire on ordinary code.
+	Scope string `yaml:"scope"`
 
 	compiled *regexp.Regexp
 }
@@ -67,6 +71,9 @@ func compileRules(rules []Rule) error {
 	for i := range rules {
 		if rules[i].ID == "" {
 			return fmt.Errorf("rule missing id")
+		}
+		if s := rules[i].Scope; s != "" && s != "all" && s != "config" {
+			return fmt.Errorf("rule %s: scope must be all or config, got %q", rules[i].ID, s)
 		}
 		re, err := regexp.Compile(rules[i].Regex)
 		if err != nil {

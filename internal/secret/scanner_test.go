@@ -8,7 +8,7 @@ import (
 
 func TestScan(t *testing.T) {
 	dir := t.TempDir()
-	content := "aws_key = \"AKIAABCDEFGHIJKLMNOP\"\n" +
+	content := "aws_key = \"AKIA" + "ABCDEFGHIJKLMNOP\"\n" +
 		"db_url = \"postgres://admin:hunter2pass@db.internal:5432/prod\"\n" +
 		"note = \"just a normal comment, nothing secret here\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(content), 0o644); err != nil {
@@ -59,7 +59,7 @@ func TestScan_KeyLabelDoesNotShadowLaterSecretOnSameLine(t *testing.T) {
 func TestScan_TestFileExclusion(t *testing.T) {
 	t.Run("suppresses placeholder secret in a test config file", func(t *testing.T) {
 		dir := t.TempDir()
-		content := "aws_key = \"AKIAABCDEFGHIJKLMNOP\"\n" +
+		content := "aws_key = \"AKIA" + "ABCDEFGHIJKLMNOP\"\n" +
 			"db_url = \"postgres://admin:hunter2pass@db.internal:5432/prod\"\n"
 		if err := os.WriteFile(filepath.Join(dir, "auth.test.yaml"), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
@@ -76,7 +76,7 @@ func TestScan_TestFileExclusion(t *testing.T) {
 
 	t.Run("still flags a real-looking secret in a test config file", func(t *testing.T) {
 		dir := t.TempDir()
-		content := "awsKey = \"AKIAJ7QZX9K3M2NPLW4B\"\n"
+		content := "awsKey = \"AKIA" + "J7QZX9K3M2NPLW4B\"\n"
 		if err := os.WriteFile(filepath.Join(dir, "auth.test.yaml"), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -91,19 +91,50 @@ func TestScan_TestFileExclusion(t *testing.T) {
 	})
 }
 
-func TestScan_SkipsNonConfigFiles(t *testing.T) {
+func TestScan_SourceFilesGetPreciseRulesOnly(t *testing.T) {
 	dir := t.TempDir()
-	content := "awsKey = \"AKIAJ7QZX9K3M2NPLW4B\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "auth.go"), []byte(content), 0o644); err != nil {
-		t.Fatal(err)
+	content := "awsKey = \"AKIA" + "J7QZX9K3M2NPLW4B\"\n" +
+		"password = \"Xk9#mPq2$vLw8nRt\"\n" +
+		"$hash = '$2y$10$abcdefghijklmnopqrstuuJ5x0q8Zr4m1Yk6c2nWv3pQ9sT7eLhOa';\n"
+	for _, name := range []string{"auth.go", "seed.php", "app.min.js", "auth_test.go", "db.test.ts"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-
 	issues, err := Scan(dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(issues) != 0 {
-		t.Errorf("expected secrets in non-config files to be skipped, got %d issues: %+v", len(issues), issues)
+	got := map[string]bool{}
+	for _, i := range issues {
+		got[filepath.Base(i.File)+" "+i.RuleID] = true
+	}
+	want := []string{"auth.go aws-access-key-id", "auth.go bcrypt-hash", "seed.php aws-access-key-id", "seed.php bcrypt-hash"}
+	if len(got) != len(want) {
+		t.Errorf("got %v, want %v (no generic keyword rule in source files; minified and test files skipped)", got, want)
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Errorf("missing %s in %v", w, got)
+		}
+	}
+}
+
+func TestScan_AWSSecretHeuristicFalsePositives(t *testing.T) {
+	dir := t.TempDir()
+	content := `"integrity": "sha512-q1awsZ8e9Yk3mPqVfWbGnTuLxR2cJd7hKoNs4aEiU6tB0yFvC5lXgMjQwHrSzA+/abcdefghijklmnopqrstuvwxyzABCDEFGH=="` + "\n" +
+		`X-Amz-Signature (aws4_request): Kq9zLm3XvP7wRt2YbN8cJd5HfGs4AeUo1QiWkZxCvBnMlPoIuYtRe3WqAsDfGhJk` + "\n" +
+		`aws_secret_access_key = wJalrXUtnFEMI/` + `K7MDENG/bPxRfiCYzEXAMPLEKQ` + "\n" +
+		`"hash": "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zAWSQ5x"` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "package-lock.json"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	issues, err := Scan(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || issues[0].Line != 3 {
+		t.Errorf("want only the real assignment on line 3, got %+v", issues)
 	}
 }
 
@@ -165,11 +196,11 @@ func TestLooksLikePlaceholder(t *testing.T) {
 		secret string
 		want   bool
 	}{
-		{"AKIAABCDEFGHIJKLMNOP", true},
+		{"AKIA" + "ABCDEFGHIJKLMNOP", true},
 		{"00000000", true},
 		{"sk_live_example12345678901234", true},
 		{"hunter2pass", true},
-		{"AKIAJ7QZX9K3M2NPLW4B", false},
+		{"AKIA" + "J7QZX9K3M2NPLW4B", false},
 	}
 	for _, c := range cases {
 		if got := looksLikePlaceholder(c.secret); got != c.want {
@@ -180,12 +211,12 @@ func TestLooksLikePlaceholder(t *testing.T) {
 
 func TestScan_SkipsAWSDocumentationCredentials(t *testing.T) {
 	dir := t.TempDir()
-	docs := "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\n" +
+	docs := "AWS_ACCESS_KEY_ID=AKIA" + "IOSFODNN7EXAMPLE\n" +
 		"aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\n"
 	if err := os.WriteFile(filepath.Join(dir, "guide.env"), []byte(docs), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	real := "AWS_ACCESS_KEY_ID=AKIAJ7QZX9K3M2NPLW4B\n"
+	real := "AWS_ACCESS_KEY_ID=AKIA" + "J7QZX9K3M2NPLW4B\n"
 	if err := os.WriteFile(filepath.Join(dir, "prod.env"), []byte(real), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -31,6 +31,23 @@ var configNames = map[string]bool{
 	".htpasswd": true, ".git-credentials": true, ".dockercfg": true,
 }
 
+// sourceExts are source files the rules with scope "all" also check.
+var sourceExts = map[string]bool{
+	".php": true, ".py": true, ".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".jsx": true, ".tsx": true,
+	".go": true, ".java": true, ".kt": true, ".kts": true, ".scala": true, ".rb": true, ".cs": true, ".swift": true,
+	".rs": true, ".c": true, ".h": true, ".cc": true, ".cpp": true, ".sql": true, ".sh": true, ".bash": true,
+	".zsh": true, ".ps1": true, ".tf": true, ".tfvars": true, ".hcl": true, ".gradle": true, ".vue": true,
+	".html": true, ".twig": true, ".erb": true, ".ipynb": true, ".txt": true, ".sample": true, ".dist": true,
+}
+
+func isSourceFile(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	if strings.HasSuffix(base, ".min.js") {
+		return false
+	}
+	return sourceExts[filepath.Ext(base)]
+}
+
 func isConfigFile(path string) bool {
 	base := strings.ToLower(filepath.Base(path))
 	if configNames[base] || strings.HasPrefix(base, ".env") {
@@ -49,7 +66,7 @@ func Scan(root string, extraRules []Rule) ([]model.Issue, error) {
 	}
 	var issues []model.Issue
 	err = walk.Walk(root, func(path string, d fs.DirEntry) error {
-		if !isConfigFile(path) {
+		if !isConfigFile(path) && !isSourceFile(path) {
 			return nil
 		}
 		info, err := os.Stat(path)
@@ -79,9 +96,25 @@ func Rules(extra []Rule) ([]Rule, error) {
 func IsConfigFile(path string) bool { return isConfigFile(path) }
 
 // ScanContent checks one file's content against rules. path is reported as
-// the issue location and decides the test-file placeholder allowance.
-// Binary content is skipped.
+// the issue location and decides the test-file placeholder allowance; a
+// path that isn't a configuration file gets only the rules scoped to all
+// files. Binary content is skipped.
 func ScanContent(path string, data []byte, rules []Rule) []model.Issue {
+	if !isConfigFile(path) {
+		if isLikelyTestFile(path) {
+			return nil // test code is full of fixture credentials
+		}
+		var all []Rule
+		for _, r := range rules {
+			if r.Scope == "all" {
+				all = append(all, r)
+			}
+		}
+		rules = all
+		if len(rules) == 0 {
+			return nil
+		}
+	}
 	head := data
 	if len(head) > 512 {
 		head = head[:512]
@@ -126,32 +159,43 @@ func ScanContent(path string, data []byte, rules []Rule) []model.Issue {
 }
 
 func ruleApplies(r Rule, line, lowerLine string) (bool, string) {
-	if len(r.Keywords) > 0 {
-		matched := false
-		for _, kw := range r.Keywords {
-			if strings.Contains(lowerLine, kw) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return false, ""
-		}
+	if len(r.Keywords) > 0 && !hasKeyword(r.Keywords, lowerLine) {
+		return false, ""
 	}
 	// A line can hold more than one candidate match -- e.g. a JSON
 	// "KEY_NAME": "value" pair, where the quoted key itself matches the
 	// generic pattern before the real secret does. Check every match, not
 	// just the first, so an early low-entropy match (a label) can't shadow
 	// a real one later on the same line.
-	for _, m := range r.compiled.FindAllString(line, -1) {
+	for _, loc := range r.compiled.FindAllStringSubmatchIndex(line, -1) {
+		start, end := loc[0], loc[1]
+		if g := r.compiled.SubexpIndex("secret"); g > 0 && loc[2*g] >= 0 {
+			start, end = loc[2*g], loc[2*g+1]
+		}
+		m := line[start:end]
 		if awsDocumentationCredentials[m] {
 			continue
 		}
-		if r.MinEntropy == 0 || shannonEntropy(m) >= r.MinEntropy {
-			return true, m
+		if r.MinEntropy != 0 && shannonEntropy(m) < r.MinEntropy {
+			continue
 		}
+		// The keyword has to name the value, not occur inside it: a
+		// lowercased base64 hash contains "aws" now and then.
+		if len(r.Keywords) > 0 && !hasKeyword(r.Keywords, lowerLine[:start]+" "+lowerLine[end:]) {
+			continue
+		}
+		return true, m
 	}
 	return false, ""
+}
+
+func hasKeyword(keywords []string, lower string) bool {
+	for _, kw := range keywords {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 func redact(line string) string {
