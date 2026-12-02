@@ -230,6 +230,8 @@ func tsDefBodies(root *gts.Node, lang *gts.Language, src []byte, spec *tsLangSpe
 
 // summarizeTS records a file's definitions and call sites.
 func summarizeTS(path string, root *gts.Node, lang *gts.Language, src []byte, spec *tsLangSpec) tsSummary {
+	tsCurrentRoot = root
+	defer func() { tsCurrentRoot = nil }()
 	var s tsSummary
 	defParams := map[int][]string{}
 	tsDefBodies(root, lang, src, spec, func(name string, def, body *gts.Node) {
@@ -404,11 +406,11 @@ func resolveTSCall(c tsCall, cands []tsFnDef, spec *tsLangSpec) (tsFnDef, int, b
 }
 
 // tsSeedsForFile maps a fresh parse's function bodies to their seeds.
-func tsSeedsForFile(path string, root *gts.Node, lang *gts.Language, src []byte, spec *tsLangSpec, seed map[fnKey]map[string]bool) map[*gts.Node]map[string]bool {
-	out := map[*gts.Node]map[string]bool{}
+func tsSeedsForFile(path string, root *gts.Node, lang *gts.Language, src []byte, spec *tsLangSpec, seed map[fnKey]map[string]bool) map[uint32]map[string]bool {
+	out := map[uint32]map[string]bool{}
 	tsDefBodies(root, lang, src, spec, func(_ string, _, body *gts.Node) {
 		if s := seed[fnKey{path, int(body.StartByte())}]; s != nil {
-			out[body] = s
+			out[body.StartByte()] = s
 		}
 	})
 	return out

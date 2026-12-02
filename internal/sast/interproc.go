@@ -11,7 +11,10 @@ import gts "github.com/odvcencio/gotreesitter"
 // ponytail: package-level global, relies on Scan running files
 // sequentially, not concurrently — would need a per-goroutine/per-call
 // context instead if file scanning is ever parallelized.
-var tsCurrentParamSeed = map[*gts.Node]map[string]bool{}
+//
+// Keyed by the body's start byte, not its node: walking up from a nested
+// node can return a different *Node for the same body.
+var tsCurrentParamSeed = map[uint32]map[string]bool{}
 
 // identifierParamName handles Python/JS/Ruby/Java's parameter shapes: a
 // plain identifier, or a wrapper (default/optional/splat/rest/typed

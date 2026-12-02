@@ -41,6 +41,43 @@ func tsWalkWithinScope(n *gts.Node, lang *gts.Language, boundary map[string]bool
 // in boundary, and returns its "body" field — nil if n isn't inside one of
 // those, or that one has no body (e.g. an abstract/interface method).
 func tsEnclosingBody(n *gts.Node, lang *gts.Language, boundary map[string]bool) *gts.Node {
+	if body := tsWalkToBody(n, lang, boundary); body != nil {
+		return body
+	}
+	// A node captured through a query wildcard can sit under a supertype
+	// wrapper whose parent link is missing, so the walk up stops short.
+	// Find the innermost body containing it from the root down instead.
+	if tsCurrentRoot == nil {
+		return nil
+	}
+	start, end := n.StartByte(), n.EndByte()
+	var body *gts.Node
+	for node := tsCurrentRoot; node != nil; {
+		if boundary[node.Type(lang)] {
+			if b := node.ChildByFieldName("body", lang); b != nil && b.StartByte() <= start && end <= b.EndByte() {
+				body = b
+			}
+		}
+		var next *gts.Node
+		for i := 0; i < node.ChildCount(); i++ {
+			c := node.Child(i)
+			if c != nil && c.StartByte() <= start && end <= c.EndByte() && (c.StartByte() != start || c.EndByte() != end || c.Type(lang) != n.Type(lang)) {
+				next = c
+				break
+			}
+		}
+		node = next
+	}
+	if body == nil {
+		return tsCurrentRoot // top-level code: the file is the scope
+	}
+	return body
+}
+
+// tsCurrentRoot is the root of the file being scanned, for tsEnclosingBody.
+var tsCurrentRoot *gts.Node
+
+func tsWalkToBody(n *gts.Node, lang *gts.Language, boundary map[string]bool) *gts.Node {
 	for p := n.Parent(); p != nil; p = p.Parent() {
 		if boundary[p.Type(lang)] {
 			return p.ChildByFieldName("body", lang)
@@ -69,7 +106,7 @@ func tsTaintEnv(
 	assignInfo func(n *gts.Node, lang *gts.Language, src []byte) (name string, rhs *gts.Node, ok bool),
 	exprTainted func(n *gts.Node, lang *gts.Language, src []byte, env map[string]bool) bool,
 ) map[string]bool {
-	return tsTaintEnvWithSeed(body, lang, src, boundary, assignInfo, exprTainted, tsCurrentParamSeed[body])
+	return tsTaintEnvWithSeed(body, lang, src, boundary, assignInfo, exprTainted, bodySeed(body))
 }
 
 // tsTaintEnvWithSeed is tsTaintEnv's actual implementation, taking an
@@ -116,4 +153,11 @@ func tsSkipComments(n *gts.Node, lang *gts.Language) *gts.Node {
 		}
 	}
 	return nil
+}
+
+func bodySeed(body *gts.Node) map[string]bool {
+	if body == nil {
+		return nil
+	}
+	return tsCurrentParamSeed[body.StartByte()]
 }
