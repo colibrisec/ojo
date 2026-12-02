@@ -9,7 +9,6 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 
 	"github.com/colibrisec/ojo/internal/model"
-	"github.com/colibrisec/ojo/internal/walk"
 )
 
 var phpLang = grammars.PhpLanguage()
@@ -24,7 +23,7 @@ var phpSpec = tsLangSpec{
 
 func scanPHP(root string, th Thresholds) ([]model.Issue, error) {
 	var issues []model.Issue
-	err := walk.Walk(root, func(path string, d fs.DirEntry) error {
+	err := walkSource(root, func(path string, d fs.DirEntry) error {
 		if !strings.HasSuffix(path, ".php") {
 			return nil
 		}
