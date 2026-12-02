@@ -78,6 +78,7 @@ func newIssue(id, severity, file string, line int, title, message string) model.
 		File:     file,
 		Line:     line,
 		Message:  message,
+		Category: model.CategoryCodeSmell,
 	}
 }
 
