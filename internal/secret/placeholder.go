@@ -73,3 +73,56 @@ func hasSequentialOrRepeatedRun(s string, minRun int) bool {
 	}
 	return false
 }
+
+// genericPlaceholderMarkers mark a value the generic rule shouldn't report
+// in any file: documentation and config templates are full of them.
+var genericPlaceholderMarkers = []string{
+	"your", "here", "replace", "xxx", "todo", "fixme", "insert", "enter",
+	"password", "passwd", "secret", "token", "apikey", "api_key", "api-key",
+	"${", "{{", "%env(", "%(", "<", "env(", "getenv", "process.env", "*****", "...",
+}
+
+// looksLikeGenericPlaceholder reports whether a generic-rule match is a
+// placeholder, a template reference, or a plain word rather than a secret.
+func looksLikeGenericPlaceholder(secret string) bool {
+	if looksLikePlaceholder(secret) {
+		return true
+	}
+	lower := strings.ToLower(strings.Trim(secret, `"'`))
+	for _, m := range genericPlaceholderMarkers {
+		if strings.Contains(lower, m) {
+			return true
+		}
+	}
+	// A lowercase identifier with no digits (completion_tokens, my-app-key)
+	// is a name, not generated key material.
+	for _, r := range lower {
+		if (r < 'a' || r > 'z') && r != '_' && r != '-' && r != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+// isTemplateFile reports whether path is an example or template that ships
+// placeholder values (.env.example, config.yml.dist, settings.sample.json).
+func isTemplateFile(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	for _, m := range []string{".example", ".dist", ".sample", ".template", ".tmpl"} {
+		if strings.HasSuffix(base, m) || strings.Contains(base, m+".") {
+			return true
+		}
+	}
+	return strings.HasPrefix(base, "example.") || strings.HasPrefix(base, "sample.")
+}
+
+// isCommentLine reports whether a source line is a comment or docblock line.
+func isCommentLine(line string) bool {
+	t := strings.TrimSpace(line)
+	for _, p := range []string{"*", "/*", "//", "#", "--", "<!--", "{{--"} {
+		if strings.HasPrefix(t, p) {
+			return true
+		}
+	}
+	return false
+}

@@ -125,6 +125,8 @@ func ScanContent(path string, data []byte, rules []Rule) []model.Issue {
 	var issues []model.Issue
 	lineNum := 0
 	isTestFile := isLikelyTestFile(path)
+	isTemplate := isTemplateFile(path)
+	isSource := !isConfigFile(path)
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for scanner.Scan() {
@@ -132,11 +134,19 @@ func ScanContent(path string, data []byte, rules []Rule) []model.Issue {
 		line := scanner.Text()
 		lower := strings.ToLower(line)
 		for _, r := range rules {
-			ok, m := ruleApplies(r, line, lower)
+			ok, m := ruleApplies(r, line, lower, r.ID == "generic-secret-assignment")
 			if !ok {
 				continue
 			}
 			if isTestFile && looksLikePlaceholder(m) {
+				continue
+			}
+			// Documentation examples, not credentials: DSNs and generic
+			// assignments in source comments, generic placeholders anywhere.
+			if (r.ID == "db-connection-string" || r.ID == "generic-secret-assignment") && isSource && isCommentLine(line) {
+				continue
+			}
+			if r.ID == "generic-secret-assignment" && isTemplate {
 				continue
 			}
 			if r.ID == "db-connection-string" && isDevDSN(line, path) {
@@ -158,7 +168,7 @@ func ScanContent(path string, data []byte, rules []Rule) []model.Issue {
 	return issues
 }
 
-func ruleApplies(r Rule, line, lowerLine string) (bool, string) {
+func ruleApplies(r Rule, line, lowerLine string, skipPlaceholders bool) (bool, string) {
 	if len(r.Keywords) > 0 && !hasKeyword(r.Keywords, lowerLine) {
 		return false, ""
 	}
@@ -177,6 +187,9 @@ func ruleApplies(r Rule, line, lowerLine string) (bool, string) {
 			continue
 		}
 		if r.MinEntropy != 0 && shannonEntropy(m) < r.MinEntropy {
+			continue
+		}
+		if skipPlaceholders && looksLikeGenericPlaceholder(m) {
 			continue
 		}
 		// The keyword has to name the value, not occur inside it: a

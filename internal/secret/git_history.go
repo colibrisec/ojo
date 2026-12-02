@@ -84,7 +84,7 @@ func ScanGitHistory(ctx context.Context, root string, extraRules []Rule) ([]mode
 				content := line[1:]
 				lower := strings.ToLower(content)
 				for _, r := range rules {
-					ok, m := ruleApplies(r, content, lower)
+					ok, m := ruleApplies(r, content, lower, r.ID == "generic-secret-assignment")
 					if !ok {
 						continue
 					}
