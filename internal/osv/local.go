@@ -177,44 +177,8 @@ func buildIndex(zipPath, dir, eco string) (int, error) {
 		return json.NewDecoder(rc).Decode(v)
 	}
 
-	// First pass: which files mention which packages.
-	files := map[string][]int{}
-	for i, f := range zr.File {
-		if !strings.HasSuffix(f.Name, ".json") {
-			continue
-		}
-		var d struct {
-			Withdrawn string `json:"withdrawn"`
-			Affected  []struct {
-				Package struct {
-					Name      string `json:"name"`
-					Ecosystem string `json:"ecosystem"`
-				} `json:"package"`
-			} `json:"affected"`
-		}
-		if err := read(f, &d); err != nil {
-			return 0, fmt.Errorf("%s: %w", f.Name, err)
-		}
-		if d.Withdrawn != "" {
-			continue
-		}
-		for _, a := range d.Affected {
-			if base(a.Package.Ecosystem) != eco || a.Package.Name == "" {
-				continue
-			}
-			k := dbKey(eco, a.Package.Name)
-			if l := files[k]; len(l) == 0 || l[len(l)-1] != i {
-				files[k] = append(files[k], i)
-			}
-		}
-	}
-
-	keys := make([]string, 0, len(files))
-	for k := range files {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
+	// Each advisory is stored once; the index lists, per package, where its
+	// advisories are. A kernel CVE affects a hundred linux-* packages.
 	stem := filepath.Join(dir, fileStem(eco))
 	datTmp, err := os.CreateTemp(dir, "dat-*")
 	if err != nil {
@@ -222,25 +186,33 @@ func buildIndex(zipPath, dir, eco string) (int, error) {
 	}
 	defer os.Remove(datTmp.Name())
 	w := bufio.NewWriterSize(datTmp, 1<<20)
-	index := make(map[string][2]int64, len(keys))
+	index := map[string][][2]int64{}
 	var off int64
-	for _, k := range keys {
-		var group []vulnDetail
-		for _, i := range files[k] {
-			var d vulnDetail
-			if err := read(zr.File[i], &d); err != nil {
-				return 0, err
-			}
-			group = append(group, slim(d, eco, k))
+	for _, f := range zr.File {
+		if !strings.HasSuffix(f.Name, ".json") {
+			continue
 		}
-		data, err := json.Marshal(group)
+		var d vulnDetail
+		if err := read(f, &d); err != nil {
+			return 0, fmt.Errorf("%s: %w", f.Name, err)
+		}
+		if d.Withdrawn != "" {
+			continue
+		}
+		d, keys := slim(d, eco)
+		if len(keys) == 0 {
+			continue
+		}
+		data, err := json.Marshal(d)
 		if err != nil {
 			return 0, err
 		}
 		if _, err := w.Write(data); err != nil {
 			return 0, err
 		}
-		index[k] = [2]int64{off, int64(len(data))}
+		for _, k := range keys {
+			index[k] = append(index[k], [2]int64{off, int64(len(data))})
+		}
 		off += int64(len(data))
 	}
 	if err := w.Flush(); err != nil {
@@ -249,6 +221,7 @@ func buildIndex(zipPath, dir, eco string) (int, error) {
 	if err := datTmp.Close(); err != nil {
 		return 0, err
 	}
+	keys := len(index)
 
 	idxTmp, err := os.CreateTemp(dir, "idx-*")
 	if err != nil {
@@ -268,12 +241,14 @@ func buildIndex(zipPath, dir, eco string) (int, error) {
 	if err := os.Rename(idxTmp.Name(), stem+".idx"); err != nil {
 		return 0, err
 	}
-	return len(keys), nil
+	return keys, nil
 }
 
-// slim keeps what a finding needs from an advisory, and only the affected
-// entries for the package it's filed under.
-func slim(d vulnDetail, eco, key string) vulnDetail {
+// slim keeps what a finding needs from an advisory, and only its affected
+// entries in eco, and returns the package keys they cover. An enumerated
+// versions list is dropped where version ranges cover it: Ubuntu's list
+// every release's versions.
+func slim(d vulnDetail, eco string) (vulnDetail, []string) {
 	if d.Summary == "" {
 		d.Summary = summary(d)
 	}
@@ -282,13 +257,21 @@ func slim(d vulnDetail, eco, key string) vulnDetail {
 		d.References = d.References[:1]
 	}
 	var aff []affected
+	var keys []string
 	for _, a := range d.Affected {
-		if base(a.Package.Ecosystem) == eco && dbKey(eco, a.Package.Name) == key {
-			aff = append(aff, a)
+		if base(a.Package.Ecosystem) != eco || a.Package.Name == "" {
+			continue
+		}
+		if slices.ContainsFunc(a.Ranges, func(r osvRange) bool { return r.Type == "ECOSYSTEM" || r.Type == "SEMVER" }) {
+			a.Versions = nil
+		}
+		aff = append(aff, a)
+		if k := dbKey(eco, a.Package.Name); !slices.Contains(keys, k) {
+			keys = append(keys, k)
 		}
 	}
 	d.Affected = aff
-	return d
+	return d, keys
 }
 
 // DB is a local advisory database written by Update.
@@ -296,7 +279,7 @@ type DB struct {
 	dir     string
 	meta    dbMeta
 	mu      sync.Mutex
-	indexes map[string]map[string][2]int64
+	indexes map[string]map[string][][2]int64
 	used    map[string]bool
 }
 
@@ -306,7 +289,7 @@ func OpenDB(dir string) (*DB, error) {
 	if len(meta.Ecosystems) == 0 {
 		return nil, fmt.Errorf("no vulnerability database in %s: run `ojo db update` first", dir)
 	}
-	return &DB{dir: dir, meta: meta, indexes: map[string]map[string][2]int64{}, used: map[string]bool{}}, nil
+	return &DB{dir: dir, meta: meta, indexes: map[string]map[string][][2]int64{}, used: map[string]bool{}}, nil
 }
 
 // Stale lists the ecosystems a scan used whose data is older than maxAge.
@@ -323,7 +306,7 @@ func (db *DB) Stale(maxAge time.Duration) []string {
 	return out
 }
 
-func (db *DB) index(eco string) (map[string][2]int64, error) {
+func (db *DB) index(eco string) (map[string][][2]int64, error) {
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if idx, ok := db.indexes[eco]; ok {
@@ -337,7 +320,7 @@ func (db *DB) index(eco string) (map[string][2]int64, error) {
 		return nil, err
 	}
 	defer f.Close()
-	var idx map[string][2]int64
+	var idx map[string][][2]int64
 	if err := gob.NewDecoder(bufio.NewReader(f)).Decode(&idx); err != nil {
 		return nil, fmt.Errorf("reading %s index: %w", eco, err)
 	}
@@ -353,7 +336,7 @@ func (db *DB) lookup(eco, key string) ([]vulnDetail, error) {
 	if err != nil {
 		return nil, err
 	}
-	loc, ok := idx[key]
+	locs, ok := idx[key]
 	if !ok {
 		return nil, nil
 	}
@@ -362,13 +345,15 @@ func (db *DB) lookup(eco, key string) ([]vulnDetail, error) {
 		return nil, err
 	}
 	defer f.Close()
-	buf := make([]byte, loc[1])
-	if _, err := f.ReadAt(buf, loc[0]); err != nil {
-		return nil, err
-	}
-	var group []vulnDetail
-	if err := json.Unmarshal(buf, &group); err != nil {
-		return nil, fmt.Errorf("reading %s advisories for %s: %w", eco, key, err)
+	group := make([]vulnDetail, len(locs))
+	for i, loc := range locs {
+		buf := make([]byte, loc[1])
+		if _, err := f.ReadAt(buf, loc[0]); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(buf, &group[i]); err != nil {
+			return nil, fmt.Errorf("reading %s advisories for %s: %w", eco, key, err)
+		}
 	}
 	return group, nil
 }

@@ -38,7 +38,7 @@ var dumps = map[string]map[string]string{
 		"GHSA-a": `{"id":"GHSA-a","aliases":["CVE-2026-1"],"summary":"proto pollution","database_specific":{"severity":"HIGH"},
 			"affected":[{"package":{"name":"lodash","ecosystem":"npm"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"4.17.21"}]}]}]}`,
 		"GHSA-b": `{"id":"GHSA-b","withdrawn":"2026-01-01T00:00:00Z","affected":[{"package":{"name":"lodash","ecosystem":"npm"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}]}`,
-		"MAL-c": `{"id":"MAL-c","summary":"malicious","affected":[{"package":{"name":"evil","ecosystem":"npm"},"versions":["1.0.0"]}]}`,
+		"MAL-c":  `{"id":"MAL-c","summary":"malicious","affected":[{"package":{"name":"evil","ecosystem":"npm"},"versions":["1.0.0"]}]}`,
 	},
 	"PyPI": {
 		"PYSEC-d": `{"id":"PYSEC-d","details":"bad","affected":[{"package":{"name":"Django_Rest","ecosystem":"PyPI"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"1.0"},{"last_affected":"1.5"}]}]}]}`,
