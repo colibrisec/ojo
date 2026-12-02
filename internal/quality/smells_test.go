@@ -37,14 +37,14 @@ func smellFindings(t *testing.T, files map[string]string) []string {
 
 func TestSmells(t *testing.T) {
 	got := smellFindings(t, map[string]string{
-		"Svc.java": "class Svc {\n  void run() throws Exception {\n    int unused = 5;\n    int used = 2;\n    System.out.println(used);\n    try { go(); } catch (Exception e) { log(\"failed to run\"); }\n    log(\"failed to run\"); log(\"failed to run\");\n    throw new RuntimeException(\"x\");\n  }\n}\n",
-		"a.py":     "def f(x):\n    tmp = x * 2\n    total = 0\n    total = total + x\n    try:\n        pass\n    except Exception:\n        raise Exception(\"bad\")\n    return \"status-ok\", \"status-ok\", \"status-ok\"\ndef g():\n    v = 1\n    return locals()\n",
-		"a.php":    "<?php\nfunction h($a) {\n    $x = 1;\n    $y = $a;\n    echo \"$y\";\n    try { q(); } catch (\\Exception $e) { throw new \\Exception('nope'); }\n    return compact('x');\n}\nfunction k() { $z = 2; $_ignored = 3; return 1; }\n",
-		"a.js":     "function f(a) { const b = a + 1; const {d, ...rest} = a; return rest; }\nconst s = ['short', 'short', 'short'];\nconst l = ['a longer value', 'a longer value', 'a longer value'];\nconst j = <div className=\"p-4 text-gray-600\" /> ;\n",
-		"m.go":     "package m\nimport \"strings\"\ntype T struct { A string `json:\"aaaaa\"` }\nvar a, b, c = \"repeated\", \"repeated\", \"repeated\"\n",
-		"a_test.go": "package m\nvar a, b, c = \"repeated\", \"repeated\", \"repeated\"\n",
+		"Svc.java":    "class Svc {\n  void run() throws Exception {\n    int unused = 5;\n    int used = 2;\n    System.out.println(used);\n    try { go(); } catch (Exception e) { log(\"failed to run\"); }\n    log(\"failed to run\"); log(\"failed to run\");\n    throw new RuntimeException(\"x\");\n  }\n}\n",
+		"a.py":        "def f(x):\n    tmp = x * 2\n    total = 0\n    total = total + x\n    try:\n        pass\n    except Exception:\n        raise Exception(\"bad\")\n    return \"status-ok\", \"status-ok\", \"status-ok\"\ndef g():\n    v = 1\n    return locals()\n",
+		"a.php":       "<?php\nfunction h($a) {\n    $x = 1;\n    $y = $a;\n    echo \"$y\";\n    try { q(); } catch (\\Exception $e) { throw new \\Exception('nope'); }\n    return compact('x');\n}\nfunction k() { $z = 2; $_ignored = 3; return 1; }\n",
+		"a.js":        "function f(a) { const b = a + 1; const {d, ...rest} = a; return rest; }\nconst s = ['short', 'short', 'short'];\nconst l = ['a longer value', 'a longer value', 'a longer value'];\nconst j = <div className=\"p-4 text-gray-600\" /> ;\n",
+		"m.go":        "package m\nimport \"strings\"\ntype T struct { A string `json:\"aaaaa\"` }\nvar a, b, c = \"repeated\", \"repeated\", \"repeated\"\n",
+		"a_test.go":   "package m\nvar a, b, c = \"repeated\", \"repeated\", \"repeated\"\n",
 		"dist/app.js": "function f() { const unused = 1; }\n",
-		"r.rb":     "def run\n  begin\n    go\n  rescue Exception => e\n    raise Exception, 'no'\n  end\nend\n",
+		"r.rb":        "def run\n  begin\n    go\n  rescue Exception => e\n    raise Exception, 'no'\n  end\nend\n",
 	})
 	want := []string{
 		"Svc.java:2 generic-exception", "Svc.java:3 unused-variable", "Svc.java:6 duplicated-literal",
