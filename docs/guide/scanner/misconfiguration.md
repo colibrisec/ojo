@@ -1,6 +1,6 @@
 # Scanner: Misconfiguration
 
-Checks Dockerfiles, Kubernetes manifests, Terraform (AWS/Azure/GCP), CloudFormation templates, MCP server configs, Claude Code skill definitions, and Android APK manifests for common security misconfigurations.
+Checks Dockerfiles, Kubernetes manifests, Terraform (AWS/Azure/GCP), CloudFormation templates, GitHub Actions workflows, MCP server configs, Claude Code skill definitions, and Android APK manifests for common security misconfigurations.
 
 Off by default — enable with `--scanners misconfig` (or combine: `--scanners vuln,secret,misconfig`).
 
@@ -14,6 +14,7 @@ Off by default — enable with `--scanners misconfig` (or combine: `--scanners v
 | Kustomize | a directory with a `kustomization.yaml`/`.yml`/`Kustomization` | Built in process with Kustomize's own library (`sigs.k8s.io/kustomize/api`), then the Kubernetes checks run on the output |
 | Terraform | `*.tf` | [`hashicorp/hcl/v2`](https://github.com/hashicorp/hcl) — the real HCL parser, not a hand-rolled one |
 | CloudFormation | `*.yaml`/`*.yml`/`*.json`/`*.template` containing a `Resources` map with an `AWS::`/`Alexa::`/`Custom::` resource `Type` | `gopkg.in/yaml.v3` (YAML) or `encoding/json` (JSON), both stdlib-adjacent — no new dependency for either |
+| GitHub Actions | `*.yml`/`*.yaml` under `.github/workflows/` (and Forgejo's `.forgejo/workflows/` and Gitea's `.gitea/workflows/`, which use the same syntax), and composite actions' `action.yml`/`action.yaml` | `gopkg.in/yaml.v3` nodes, so findings point at the exact line |
 | MCP server config | `*.json` containing a top-level `mcpServers` object, or a `servers` object whose own filename also contains "mcp" | `encoding/json` |
 | Skill definition | filename `SKILL.md` (case-insensitive) | Line-based regex, same idiom as the Dockerfile parser |
 | Android manifest | `*.apk` containing an `AndroidManifest.xml` entry | [`shogo82148/androidbinary`](https://github.com/shogo82148/androidbinary) decodes the binary XML (AXML) format to plain XML text, then `encoding/xml` |
@@ -29,7 +30,7 @@ Charts and overlays are rendered before the Kubernetes checks run, so findings d
 
 Every `*.yaml`/`*.yml` file is tried as both a Kubernetes manifest and a CloudFormation template; each is a no-op on a file that doesn't look like its format (missing `apiVersion`+`kind`, or no CloudFormation-shaped `Resources`), so there's no real ambiguity cost to trying both. Every `*.json` file is similarly tried as both a CloudFormation template and an MCP config.
 
-## Built-in checks (138)
+## Built-in checks (144)
 
 Most checks carry CWE IDs, shown in every output format.
 
@@ -107,6 +108,17 @@ Most checks carry CWE IDs, shown in every output format.
 **CloudFormation — AWS resources, YAML or JSON (17 checks)**
 
 Same resource-type coverage as the Terraform AWS checks where CloudFormation has an equivalent: `AWS::S3::Bucket` (public ACL, encryption, versioning, missing or incomplete public access block), `AWS::EC2::SecurityGroup`/`SecurityGroupIngress`/`SecurityGroupEgress` (open CIDR), `AWS::RDS::DBInstance` (encryption, public access), `AWS::IAM::Policy`/`ManagedPolicy` (wildcard statements), `AWS::EC2::Instance`/`LaunchTemplate` (IMDSv2), `AWS::ElasticLoadBalancingV2::LoadBalancer` (internet-facing), `AWS::KMS::Key` (rotation), `AWS::CloudTrail::Trail` (log validation, multi-region), `AWS::DynamoDB::Table` (point-in-time recovery), `AWS::ECR::Repository` (tag mutability).
+
+**GitHub Actions (6 checks)**
+
+| Rule | Severity | Detects |
+|---|---|---|
+| `gha-untrusted-checkout` | CRITICAL | A `pull_request_target` or `workflow_run` workflow that checks out the pull request's code (`ref: ${{ github.event.pull_request.head.sha }}`, `github.head_ref`, `refs/pull/...`); it runs with secrets and a write token, so building or running that code executes attacker code with them |
+| `gha-script-injection` | HIGH / LOW | A `run:` script or `actions/github-script` script with `${{ }}` expressions expanded into it: HIGH for text anyone can set (issue, pull request, discussion and comment titles and bodies, branch names and labels, commit messages and authors, `github.head_ref`), LOW for workflow and action `inputs`. One finding per script. Passing the value through `env:` is the fix, and isn't reported |
+| `gha-unpinned-action` | MEDIUM / LOW | An action, reusable workflow or `docker://` image referenced by a tag or branch instead of a full commit SHA or `@sha256:` digest: MEDIUM for third-party actions, LOW for `actions/*` and `github/*`. Local `./` actions are skipped |
+| `gha-permissions-write-all` | MEDIUM | `permissions: write-all` on the workflow or a job |
+| `gha-missing-permissions` | LOW | No `permissions:` on the workflow, and jobs without their own, so the token gets the repository default, which may be write access. One finding per workflow, naming the jobs |
+| `gha-secret-in-workflow-env` | LOW | A `${{ secrets.* }}` value in the workflow-level `env:`, where every step of every job, third-party actions included, can read it |
 
 **MCP server config (8 checks)**
 

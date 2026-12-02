@@ -1,6 +1,6 @@
-// Package misconfig checks Dockerfiles, Kubernetes manifests, Terraform, MCP
-// server configs, and Claude Code skill definitions for common security
-// misconfigurations.
+// Package misconfig checks Dockerfiles, Kubernetes manifests, Terraform,
+// GitHub Actions workflows, MCP server configs, and Claude Code skill
+// definitions for common security misconfigurations.
 package misconfig
 
 import (
@@ -67,6 +67,11 @@ func Scan(root string) ([]model.Issue, error) {
 			kustomizeDirs = append(kustomizeDirs, filepath.Dir(path))
 			yamlFiles = append(yamlFiles, path)
 		case strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml"):
+			if isGitHubActionsFile(path) {
+				if found, err := scanGitHubActions(path); err == nil {
+					issues = append(issues, found...)
+				}
+			}
 			if name == "Chart.yaml" {
 				chartDirs = append(chartDirs, filepath.Dir(path))
 			}

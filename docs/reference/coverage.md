@@ -39,13 +39,14 @@ What ojo can actually scan today.
 | Format | Status |
 |---|---|
 | Dockerfile | ✅ |
-| Kubernetes YAML | ✅ (raw manifests only — no Helm/Kustomize rendering) |
+| Kubernetes YAML | ✅ (Helm charts rendered with default values, Kustomize overlays built in process; remote Kustomize resources aren't fetched) |
 | Terraform (AWS/Azure/GCP providers) | ✅ (`local`/`var` defaults resolved within one directory — no module graph traversal) |
+| GitHub Actions workflows and composite actions (also Forgejo and Gitea workflows) | ✅ (script injection, unpinned actions, privileged checkout of pull request code, token permissions, workflow-wide secrets) |
 | CloudFormation (YAML or JSON) | ✅ (literal values only — unresolved intrinsic functions like `!Ref`/`!Sub` are skipped, not guessed at) |
 | MCP server configs (JSON) | ✅ (static config only — a server's live `tools/list` response isn't inspected) |
 | Claude Code skill definitions (`SKILL.md`) | ✅ |
 | Android manifests (inside `*.apk`) | ✅ (literal attribute values only — resource references aren't resolved) |
-| Azure ARM (native JSON templates), Ansible, Helm charts | ❌ |
+| Azure ARM (native JSON templates), Ansible, GitLab CI | ❌ |
 
 ## SAST languages
 
