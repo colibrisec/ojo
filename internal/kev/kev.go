@@ -88,6 +88,15 @@ func Load(cachePath string) (set Set, stale bool, err error) {
 	return nil, false, fmt.Errorf("fetching KEV catalog: %w", fetchErr)
 }
 
+// LoadCache returns the cached catalog whatever its age, for offline scans.
+func LoadCache(cachePath string) (Set, error) {
+	data, _, ok := readCache(cachePath)
+	if !ok {
+		return nil, fmt.Errorf("no cached KEV catalog at %s: run a scan with --kev while online first", cachePath)
+	}
+	return toSet(data), nil
+}
+
 func fetch() (catalog, error) {
 	resp, err := httpClient.Get(feedURL)
 	if err != nil {

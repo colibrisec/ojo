@@ -15,7 +15,15 @@ import (
 // asked for KEV data via --kev, so silently skipping it would hide that it
 // didn't happen; a fetch failure with a stale cache available prints a
 // warning to stderr instead, since stale KEV data is still useful.
-func annotateKEV(cmd *cobra.Command, findings []model.Finding) error {
+func annotateKEV(cmd *cobra.Command, findings []model.Finding, offline bool) error {
+	if offline {
+		set, err := kev.LoadCache(kev.DefaultCachePath())
+		if err != nil {
+			return err
+		}
+		kev.Annotate(findings, set)
+		return nil
+	}
 	set, stale, err := kevLoad(kev.DefaultCachePath())
 	if err != nil {
 		return fmt.Errorf("loading KEV catalog: %w", err)

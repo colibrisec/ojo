@@ -19,6 +19,8 @@ type Config struct {
 	FailOn   string  `yaml:"fail-on"`
 	Quality  Quality `yaml:"quality"`
 	License  License `yaml:"license"`
+	Offline  bool    `yaml:"offline"`
+	DBDir    string  `yaml:"db-dir"`
 }
 
 // License is the policy the license scanner checks packages against.

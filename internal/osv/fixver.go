@@ -11,7 +11,9 @@ func resolveFixedVersion(d vulnDetail, pkg model.Package) string {
 	var best string
 	targets := queryTargets(pkg)
 	for _, aff := range d.Affected {
-		if !slices.Contains(targets, target{aff.Package.Name, aff.Package.Ecosystem}) {
+		if !slices.ContainsFunc(targets, func(t target) bool {
+			return t.ecosystem == aff.Package.Ecosystem && dbKey(t.ecosystem, t.name) == dbKey(t.ecosystem, aff.Package.Name)
+		}) {
 			continue
 		}
 		for _, r := range aff.Ranges {

@@ -23,6 +23,7 @@ func sbomCmd() *cobra.Command {
 	var vexFile string
 	var sarifOmitSuppressed bool
 	var noLicenseLookup bool
+	var off offlineOpts
 	var scanners string
 	var failOn string
 
@@ -36,6 +37,10 @@ func sbomCmd() *cobra.Command {
 			cfg, err := config.Load(configPath)
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
+			}
+			off.resolve(cmd, cfg.Offline, cfg.DBDir)
+			if off.offline {
+				noLicenseLookup = true
 			}
 			failOnLevel, err := resolveFailOn(failOn, cmd.Flags().Changed("fail-on"), cfg.FailOn)
 			if err != nil {
@@ -70,7 +75,7 @@ func sbomCmd() *cobra.Command {
 				pkgs, skipped := checkable(res.Packages)
 				warnUnscannable(cmd, "", append(res.Skipped, skipped...), "SBOM entries can't be matched to a package ojo checks")
 				if len(pkgs) > 0 {
-					findings, err = imageVulns(cmd, resolvePods(cmd, pkgs))
+					findings, err = imageVulns(cmd, &off, off.pods(cmd, pkgs))
 					if err != nil {
 						return err
 					}
@@ -81,7 +86,7 @@ func sbomCmd() *cobra.Command {
 				issues = checkLicenses(cmd, res.Packages, cfg.License, noLicenseLookup)
 			}
 			return writeFindings(cmd, fmt.Sprintf("%s (%s)", path, res.Format), findings, issues, findingsOutput{
-				format: format, ignoreFile: ignoreFile, vexFile: vexFile, kev: kevFlag, sarifOmitSuppressed: sarifOmitSuppressed, failOn: failOnLevel,
+				format: format, ignoreFile: ignoreFile, vexFile: vexFile, kev: kevFlag, sarifOmitSuppressed: sarifOmitSuppressed, failOn: failOnLevel, offline: off.offline,
 			})
 		},
 	}
@@ -90,6 +95,7 @@ func sbomCmd() *cobra.Command {
 	cmd.Flags().StringVar(&scanners, "scanners", "vuln", "comma-separated scanners to run: vuln, license")
 	cmd.Flags().StringVar(&failOn, "fail-on", "any", failOnUsage)
 	cmd.Flags().BoolVar(&noLicenseLookup, "no-license-lookup", false, noLicenseLookupUsage)
+	off.register(cmd)
 	cmd.Flags().StringVar(&configPath, "config", "", "path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)")
 	cmd.Flags().StringVar(&ignoreFile, "ignore-file", "", "path to a .ojoignore file (default: .ojoignore in the current directory, if present)")
 	cmd.Flags().StringVar(&cyclonedxVersion, "cyclonedx-version", "", "CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)")
