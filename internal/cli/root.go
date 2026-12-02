@@ -49,5 +49,6 @@ Output formats (-f/--format, every command):
 	root.AddCommand(fsCmd())
 	root.AddCommand(imageCmd())
 	root.AddCommand(sbomCmd())
+	root.AddCommand(dbCmd())
 	return root
 }

@@ -39,6 +39,7 @@ func fsCmd() *cobra.Command {
 	var sarifOmitSuppressed bool
 	var noLicenseLookup bool
 	var failOn string
+	var off offlineOpts
 
 	cmd := &cobra.Command{
 		Use:   "fs [path]",
@@ -53,6 +54,10 @@ func fsCmd() *cobra.Command {
 			cfg, err := config.Load(configPath)
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
+			}
+			off.resolve(cmd, cfg.Offline, cfg.DBDir)
+			if off.offline {
+				noLicenseLookup = true
 			}
 			failOnLevel, err := resolveFailOn(failOn, cmd.Flags().Changed("fail-on"), cfg.FailOn)
 			if err != nil {
@@ -135,12 +140,12 @@ func fsCmd() *cobra.Command {
 						return fmt.Errorf("discovering manifests: %w", err)
 					}
 					warnUnscannable(cmd, root, unpinned, "requirement(s) have no exact version")
-					findings, err := osvScan(cmd.Context(), resolvePods(cmd, pkgs))
+					findings, err := off.vulnScan(cmd, off.pods(cmd, pkgs))
 					if err != nil {
-						return fmt.Errorf("querying OSV: %w", err)
+						return fmt.Errorf("checking vulnerabilities: %w", err)
 					}
 					if kevFlag {
-						if err := annotateKEV(cmd, findings); err != nil {
+						if err := annotateKEV(cmd, findings, off.offline); err != nil {
 							return err
 						}
 					}
@@ -282,6 +287,7 @@ func fsCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&sarifOmitSuppressed, "sarif-omit-suppressed", false, "omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions")
 	cmd.Flags().BoolVar(&respectGitignore, "respect-gitignore", false, "skip untracked files that git ignores (e.g. build output, coverage reports); no effect outside a git repository")
 	cmd.Flags().BoolVar(&noLicenseLookup, "no-license-lookup", false, noLicenseLookupUsage)
+	off.register(cmd)
 	cmd.Flags().StringVar(&vexFile, "vex-file", "", "path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)")
 	return cmd
 }

@@ -140,3 +140,19 @@ func TestToSet_ParsesRansomwareFlag(t *testing.T) {
 		t.Errorf("expected knownRansomwareCampaignUse=Known to set Ransomware=true, got %+v", set["CVE-2021-44228"])
 	}
 }
+
+func TestLoadCache_UsesAnyAgeAndErrorsWithout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kev.json")
+	if _, err := LoadCache(path); err == nil {
+		t.Fatal("want an error with no cache")
+	}
+	if err := writeCache(path, catalog{Vulnerabilities: []catalogEntry{{CVEID: "CVE-2021-44228"}}}); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	os.Chtimes(path, old, old)
+	set, err := LoadCache(path)
+	if err != nil || len(set) != 1 {
+		t.Fatalf("got %v, %v", set, err)
+	}
+}

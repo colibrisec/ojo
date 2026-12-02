@@ -187,3 +187,15 @@ A scan talks to:
 | `alas.aws.amazon.com`, `cdn.amazonlinux.com` | Amazon Linux images |
 
 Everything else (secrets, misconfiguration, SAST, quality) runs offline. Caching `~/.cache/ojo` and `~/.sigstore` between jobs saves a few requests but isn't required.
+
+### Offline and air-gapped runners
+
+`ojo db update` downloads OSV's advisories into a local database, and `--offline` scans against it with no network requests, so no package names leave the network:
+
+```console
+$ ojo db update                         # language ecosystems, ~310 MB
+$ ojo db update --ecosystems os         # add Debian, Ubuntu, Alpine, Red Hat, Rocky, Alma
+$ ojo fs --offline --scanners vuln,secret .
+```
+
+On an air-gapped runner, run `ojo db update` on a connected machine and copy the database directory (`~/.cache/ojo/osv`, or `--db-dir`) over, or mirror OSV's `<ecosystem>/all.zip` files internally and run `ojo db update --mirror <url-or-directory>` on the runner. Set `offline: true` (and `db-dir:` if needed) in `.ojo.yaml` to make it the default. In CI, cache the database directory and refresh it on a schedule: ojo warns when data it used is more than a week old. See [`--offline`](../reference/cli.md#-offline).

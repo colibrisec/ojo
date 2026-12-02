@@ -33,6 +33,7 @@ Examples:
 
 Available Commands:
   completion  Generate the autocompletion script for the specified shell
+  db          Manage the local vulnerability database used by --offline
   fs          Scan a filesystem path for vulnerabilities, secrets, and misconfiguration
   help        Help about any command
   image       Scan a container image for vulnerable packages, secrets, and signatures
@@ -63,6 +64,7 @@ Usage:
 Flags:
       --config string              path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
       --cyclonedx-version string   CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
+      --db-dir string              local vulnerability database directory for --offline (default: $OJO_DB_DIR, or ojo's cache directory)
       --fail-on string             exit 1 only if a finding is at or above this severity: any (default), info, low, medium, high, critical, or none to always exit 0; findings with no severity count only at any (default "any")
   -f, --format string              output format: table, json, sbom, spdx, sarif, vex (default "table")
   -g, --gitlab                     write GitLab-compatible security reports (gl-dependency-scanning-report.json, gl-sast-report.json, gl-secret-detection-report.json, gl-sbom-report.cdx.json) instead of -f/--format output; runs the vuln, secret, misconfig, and sast scanners, plus quality (and gl-code-quality-report.json) when --scanners or .ojo.yaml includes it
@@ -70,6 +72,7 @@ Flags:
       --ignore-file string         path to a .ojoignore file (default: .ojoignore in the current directory, if present)
       --kev                        flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code
       --no-license-lookup          don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
+      --offline                    match against the local database written by 'ojo db update' and make no network requests (license, CocoaPods and KEV lookups use local data only)
       --respect-gitignore          skip untracked files that git ignores (e.g. build output, coverage reports); no effect outside a git repository
       --rules-dir string           directory of custom *.yaml SAST rules (default: <path>/.ojo/rules, if present); runs alongside --scanners sast
       --sarif-omit-suppressed      omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
@@ -88,6 +91,17 @@ Sets the lowest severity that makes ojo exit `1`: `any` (default, the old behavi
 ```console
 $ ojo fs --scanners vuln,secret --fail-on high .
 ```
+
+### `--offline`
+
+Matches packages against the local vulnerability database written by [`ojo db update`](#ojo-db-update) instead of querying OSV.dev, and makes no other network requests: licenses come only from local files (as `--no-license-lookup`), CocoaPods pods aren't resolved, and `--kev` uses the cached catalog whatever its age. `--db-dir` (or `$OJO_DB_DIR`) points at a database elsewhere. ojo warns when the data for an ecosystem it used is more than a week old, and fails if an ecosystem the scan needs was never downloaded. Works on `ojo fs`, `ojo image` and `ojo sbom`; `offline` and `db-dir` can also be set in `.ojo.yaml`.
+
+```console
+$ ojo db update
+$ ojo fs --offline .
+```
+
+`ojo image --offline` still pulls the image from its registry, skips Amazon Linux packages (Amazon's advisories aren't in OSV's data), and `--scanners signature` still needs Sigstore's trust root.
 
 ### `--cyclonedx-version`
 
@@ -169,12 +183,14 @@ Flags:
       --certificate-oidc-issuer-regexp string   with --scanners signature: regular expression the OIDC issuer must match
       --config string                           path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
       --cyclonedx-version string                CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
+      --db-dir string                           local vulnerability database directory for --offline (default: $OJO_DB_DIR, or ojo's cache directory)
       --fail-on string                          exit 1 only if a finding is at or above this severity: any (default), info, low, medium, high, critical, or none to always exit 0; findings with no severity count only at any (default "any")
   -f, --format string                           output format: table, json, sbom, spdx, sarif, vex (default "table")
   -h, --help                                    help for image
       --ignore-file string                      path to a .ojoignore file (default: .ojoignore in the current directory, if present)
       --kev                                     flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code
       --no-license-lookup                       don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
+      --offline                                 match against the local database written by 'ojo db update' and make no network requests (license, CocoaPods and KEV lookups use local data only)
       --platform string                         image platform to pull as os/arch, e.g. linux/arm64 (default: linux/amd64)
       --sarif-omit-suppressed                   omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
       --scanners string                         comma-separated scanners to run: vuln, license, secret, signature (default "vuln")
@@ -185,7 +201,7 @@ Flags:
 
 `ref` is required — any reference `docker pull` would accept (`nginx:1.25`, `myregistry.example.com/app:latest`, `python@sha256:...`).
 
-`--fail-on`, `--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default), `license`, `secret` and `signature`; see [License scanner](../guide/scanner/license.md), [Container Image: Secrets](../guide/target/container-image.md#secrets) and [Container Image: Signatures and provenance](../guide/target/container-image.md#signatures-and-provenance). `--secret-rules-file` adds secret rules, as on `ojo fs`; `--signature-key` and the `--certificate-*` flags set the signature policy.
+`--fail-on`, `--offline`, `--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default), `license`, `secret` and `signature`; see [License scanner](../guide/scanner/license.md), [Container Image: Secrets](../guide/target/container-image.md#secrets) and [Container Image: Signatures and provenance](../guide/target/container-image.md#signatures-and-provenance). `--secret-rules-file` adds secret rules, as on `ojo fs`; `--signature-key` and the `--certificate-*` flags set the signature policy.
 
 ### `--platform`
 
@@ -200,12 +216,14 @@ Usage:
 Flags:
       --config string              path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
       --cyclonedx-version string   CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
+      --db-dir string              local vulnerability database directory for --offline (default: $OJO_DB_DIR, or ojo's cache directory)
       --fail-on string             exit 1 only if a finding is at or above this severity: any (default), info, low, medium, high, critical, or none to always exit 0; findings with no severity count only at any (default "any")
   -f, --format string              output format: table, json, sbom, spdx, sarif, vex (sbom and spdx convert the input) (default "table")
   -h, --help                       help for sbom
       --ignore-file string         path to a .ojoignore file (default: .ojoignore in the current directory, if present)
       --kev                        flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code
       --no-license-lookup          don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
+      --offline                    match against the local database written by 'ojo db update' and make no network requests (license, CocoaPods and KEV lookups use local data only)
       --sarif-omit-suppressed      omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
       --scanners string            comma-separated scanners to run: vuln, license (default "vuln")
       --vex-file string            path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
@@ -213,7 +231,43 @@ Flags:
 
 Reads a CycloneDX (JSON or XML) or SPDX 2.x JSON SBOM and checks the packages it lists, the same way `ojo image` checks an image's packages. See [SBOM target](../guide/target/sbom.md) for how entries are matched and what gets skipped. With `-f sbom` or `-f spdx` it converts the SBOM instead of scanning it.
 
-`--fail-on`, `--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default) and `license`; see [License scanner](../guide/scanner/license.md).
+`--fail-on`, `--offline`, `--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default) and `license`; see [License scanner](../guide/scanner/license.md).
+
+## `ojo db update`
+
+```
+Usage:
+  ojo db update [flags]
+
+Examples:
+  ojo db update
+  ojo db update --ecosystems npm,PyPI,Debian
+  ojo db update --mirror https://osv-mirror.internal.example
+  ojo db update --mirror /mnt/osv-dumps --db-dir /opt/ojo-db
+
+Flags:
+      --db-dir string       database directory (default: $OJO_DB_DIR, or ojo's cache directory, e.g. ~/.cache/ojo/osv)
+      --ecosystems string   comma-separated ecosystems to download, "language" or "os" for each group, "all" for both (default: language)
+  -h, --help                help for update
+      --mirror string       where to download <ecosystem>/all.zip from: a URL or a local directory (default "https://osv-vulnerabilities.storage.googleapis.com")
+```
+
+Downloads OSV's advisories (one `all.zip` per ecosystem) and indexes them into the local database `--offline` scans use. With no `--ecosystems` it downloads the language ecosystems (npm, PyPI, Go, Maven, Packagist, RubyGems, NuGet, crates.io, Pub, SwiftURL), about 310 MB, most of it npm. `--ecosystems` takes names, `language`, `os` (Debian, Ubuntu, Alpine, Red Hat, Rocky Linux, AlmaLinux) or `all`; Ubuntu alone is about 900 MB. Each run re-downloads the ecosystems it's given and keeps the others.
+
+`--mirror` reads `<ecosystem>/all.zip` from an internal mirror instead, either a URL or a local directory, for networks that can't reach Google Cloud Storage.
+
+## `ojo db status`
+
+```
+Usage:
+  ojo db status [flags]
+
+Flags:
+      --db-dir string   database directory (default: $OJO_DB_DIR, or ojo's cache directory, e.g. ~/.cache/ojo/osv)
+  -h, --help            help for status
+```
+
+Lists each downloaded ecosystem and when it was last updated, marking data older than a week as stale.
 
 ## Config file
 

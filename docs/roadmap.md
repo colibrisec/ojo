@@ -28,7 +28,7 @@ ojo is young. This page is the honest, unvarnished list of what it doesn't do ye
 
 ## Vulnerability data
 
-- **No local database.** Every scan queries the live [OSV.dev](https://osv.dev) API — no offline/air-gapped mode. (`-f sbom --no-license-lookup` is the one fully offline operation.)
+- **Local database** for offline and air-gapped scans: `ojo db update` downloads OSV's per-ecosystem data and `--offline` matches against it (see [`--offline`](reference/cli.md#-offline)). Amazon Linux advisories, CocoaPods resolution and Sigstore verification still need the network. Without `--offline`, scans query the live [OSV.dev](https://osv.dev) API. Updates are full re-downloads per ecosystem, not incremental.
 - **Ubuntu LTS detection** is a release-history heuristic (even year, April release), not derived from an authoritative source.
 - `--kev` cross-references findings against CISA's Known Exploited Vulnerabilities catalog (annotation only, doesn't affect exit code).
 

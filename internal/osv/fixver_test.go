@@ -8,44 +8,12 @@ import (
 )
 
 func TestResolveFixedVersion(t *testing.T) {
-	d := vulnDetail{}
-	d.Affected = []struct {
-		Package struct {
-			Name      string `json:"name"`
-			Ecosystem string `json:"ecosystem"`
-		} `json:"package"`
-		Ranges []struct {
-			Events []struct {
-				Introduced string `json:"introduced"`
-				Fixed      string `json:"fixed"`
-			} `json:"events"`
-		} `json:"ranges"`
-	}{
-		{
-			Package: struct {
-				Name      string `json:"name"`
-				Ecosystem string `json:"ecosystem"`
-			}{Name: "django", Ecosystem: "PyPI"},
-			Ranges: []struct {
-				Events []struct {
-					Introduced string `json:"introduced"`
-					Fixed      string `json:"fixed"`
-				} `json:"events"`
-			}{
-				{Events: []struct {
-					Introduced string `json:"introduced"`
-					Fixed      string `json:"fixed"`
-				}{
-					{Introduced: "2.2"}, {Fixed: "2.2.28"},
-				}},
-				{Events: []struct {
-					Introduced string `json:"introduced"`
-					Fixed      string `json:"fixed"`
-				}{
-					{Introduced: "3.2"}, {Fixed: "3.2.13"},
-				}},
-			},
-		},
+	var d vulnDetail
+	err := json.Unmarshal([]byte(`{"affected":[{"package":{"name":"django","ecosystem":"PyPI"},"ranges":[
+		{"events":[{"introduced":"2.2"},{"fixed":"2.2.28"}]},
+		{"events":[{"introduced":"3.2"},{"fixed":"3.2.13"}]}]}]}`), &d)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	got := resolveFixedVersion(d, model.Package{Name: "django", Version: "3.2.0", Ecosystem: "PyPI"})

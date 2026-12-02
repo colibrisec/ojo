@@ -207,14 +207,12 @@ Four separate gaps, requested together, sequenced because each is independently 
 - Verified end-to-end against real OSV findings, not just unit-tested: generated a VEX doc for a `log4j-core:2.14.1` scan, hand-built a consumption doc marking CVE-2021-44228 `not_affected` and CVE-2021-45046 `fixed` for that exact purl, and confirmed `--vex-file` drops both from the output while every other CVE on the same package remains.
 - Tests: `internal/vex/vex_test.go` (generation, JSON round-trip, load, suppression by status/alias/purl, product-mismatch non-suppression).
 
-### Local/offline vulnerability database
+### Local/offline vulnerability database ✅ shipped
 
-Currently every scan is a live query to OSV.dev (`internal/osv/client.go`) — no offline/air-gapped mode, and no resilience if OSV.dev is unreachable or rate-limits.
-
-- OSV publishes bulk data dumps per ecosystem (GCS bucket, `.zip` per ecosystem) — sync mechanism needs to download and store these.
-- Design decisions needed: storage format (embedded DB like bbolt/SQLite vs. flat files), storage location (`~/.cache/ojo/db` following XDG conventions), update cadence/staleness policy, and a `ojo db update`/`--download-db-only`-style subcommand mirroring the pattern most scanners use.
-- `internal/osv/client.go`'s `Scan()` needs a second code path that queries the local DB instead of `POST /v1/querybatch` + `GET /v1/vulns/{id}` — same output shape (`[]model.Finding`), different data source, selected via a new `--offline` flag.
-- This is real infrastructure (sync, versioning, storage growth over time, corruption/partial-update handling) — size it accordingly before committing to a timeline. Only worth building if air-gapped scanning is an actual requirement, not a nice-to-have.
+- `ojo db update` downloads `<ecosystem>/all.zip` from OSV's bucket (or `--mirror`, a URL or directory) and indexes each ecosystem into `<eco>.dat` (each package's slimmed advisories as one JSON array) and `<eco>.idx` (gob map of package name to offset/length). Withdrawn advisories are dropped. Lookups read only the packages a scan needs.
+- `--offline` (and `offline:`/`db-dir:` in `.ojo.yaml`) matches against it with OSV range semantics (`introduced`/`fixed`/`last_affected`/`limit`, explicit `versions`) and ojo's ecosystem comparators. Verified against the live API on ~700 npm/PyPI/Packagist/Go findings: identical, plus case-insensitive Packagist names the API misses.
+- Language ecosystems by default (~310 MB download, npm ~86 MB on disk); OS distributions on request. Stale warning after a week.
+- Not done: incremental updates (OSV's `modified_id.csv`), Amazon Linux (ALAS isn't in OSV), offline Sigstore trust root.
 
 ### Mobile app binary scanning (APK / IPA) — Android manifest/permission analysis ✅ shipped, rest not started
 

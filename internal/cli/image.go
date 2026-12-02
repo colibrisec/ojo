@@ -31,6 +31,7 @@ func imageCmd() *cobra.Command {
 	var secretRulesFile string
 	var sigKey, certIdentity, certIdentityRe, certIssuer, certIssuerRe string
 	var failOn string
+	var off offlineOpts
 
 	cmd := &cobra.Command{
 		Use:   "image [ref]",
@@ -42,6 +43,10 @@ func imageCmd() *cobra.Command {
 			cfg, err := config.Load(configPath)
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
+			}
+			off.resolve(cmd, cfg.Offline, cfg.DBDir)
+			if off.offline {
+				noLicenseLookup = true
 			}
 			failOnLevel, err := resolveFailOn(failOn, cmd.Flags().Changed("fail-on"), cfg.FailOn)
 			if err != nil {
@@ -116,7 +121,7 @@ func imageCmd() *cobra.Command {
 				if distro := image.WithoutAdvisories(pkgs); distro != "" {
 					return fmt.Errorf("%s: ojo has no advisories for %q, so its OS packages can't be checked for vulnerabilities (-f sbom still lists them, and --scanners license still checks them)", ref, distro)
 				}
-				findings, err = imageVulns(cmd, pkgs)
+				findings, err = imageVulns(cmd, &off, pkgs)
 				if err != nil {
 					return err
 				}
@@ -126,7 +131,7 @@ func imageCmd() *cobra.Command {
 				issues = checkLicenses(cmd, pkgs, cfg.License, noLicenseLookup)
 			}
 			return writeFindings(cmd, fmt.Sprintf("%s (%s)", ref, osLabel), findings, issues, findingsOutput{
-				format: format, ignoreFile: ignoreFile, vexFile: vexFile, kev: kevFlag, sarifOmitSuppressed: sarifOmitSuppressed, failOn: failOnLevel,
+				format: format, ignoreFile: ignoreFile, vexFile: vexFile, kev: kevFlag, sarifOmitSuppressed: sarifOmitSuppressed, failOn: failOnLevel, offline: off.offline,
 			})
 		},
 	}
@@ -147,6 +152,7 @@ func imageCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&kevFlag, "kev", false, "flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code")
 	cmd.Flags().BoolVar(&sarifOmitSuppressed, "sarif-omit-suppressed", false, "omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions")
 	cmd.Flags().BoolVar(&noLicenseLookup, "no-license-lookup", false, noLicenseLookupUsage)
+	off.register(cmd)
 	cmd.Flags().StringVar(&vexFile, "vex-file", "", "path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)")
 	return cmd
 }
@@ -154,7 +160,7 @@ func imageCmd() *cobra.Command {
 // imageVulns checks an image's packages against the advisories that cover
 // each: Amazon's own for Amazon Linux packages, OSV for everything else
 // (including the Node.js packages of an Amazon Linux image).
-func imageVulns(cmd *cobra.Command, pkgs []model.Package) ([]model.Finding, error) {
+func imageVulns(cmd *cobra.Command, off *offlineOpts, pkgs []model.Package) ([]model.Finding, error) {
 	var amazon, rest []model.Package
 	for _, p := range pkgs {
 		if alas.Covers(p) {
@@ -165,7 +171,9 @@ func imageVulns(cmd *cobra.Command, pkgs []model.Package) ([]model.Finding, erro
 	}
 
 	var findings []model.Finding
-	if len(amazon) > 0 {
+	if len(amazon) > 0 && off.offline {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %d Amazon Linux package(s) weren't checked: Amazon's advisories aren't in the offline database\n", len(amazon))
+	} else if len(amazon) > 0 {
 		fmt.Fprintln(cmd.ErrOrStderr(), "Checking Amazon Linux security advisories...")
 		found, err := alasScan(cmd.Context(), amazon)
 		if err != nil {
@@ -174,8 +182,12 @@ func imageVulns(cmd *cobra.Command, pkgs []model.Package) ([]model.Finding, erro
 		findings = found
 	}
 	if len(rest) > 0 {
-		fmt.Fprintln(cmd.ErrOrStderr(), "Querying OSV for known vulnerabilities...")
-		found, err := osvScan(cmd.Context(), rest)
+		if off.offline {
+			fmt.Fprintln(cmd.ErrOrStderr(), "Checking the local vulnerability database...")
+		} else {
+			fmt.Fprintln(cmd.ErrOrStderr(), "Querying OSV for known vulnerabilities...")
+		}
+		found, err := off.vulnScan(cmd, rest)
 		if err != nil {
 			return nil, fmt.Errorf("querying OSV: %w", err)
 		}
@@ -194,7 +206,7 @@ func isMachineFormat(format string) bool {
 
 type findingsOutput struct {
 	format, ignoreFile, vexFile, failOn string
-	kev, sarifOmitSuppressed            bool
+	kev, sarifOmitSuppressed, offline   bool
 }
 
 // writeFindings applies KEV, .ojoignore and VEX to findings (and
@@ -202,7 +214,7 @@ type findingsOutput struct {
 // in the requested format.
 func writeFindings(cmd *cobra.Command, target string, findings []model.Finding, issues []model.Issue, o findingsOutput) error {
 	if o.kev {
-		if err := annotateKEV(cmd, findings); err != nil {
+		if err := annotateKEV(cmd, findings, o.offline); err != nil {
 			return err
 		}
 	}
