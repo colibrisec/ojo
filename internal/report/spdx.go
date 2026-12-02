@@ -123,8 +123,9 @@ func spdxLicense(l string, doc *spdxDocument, extracted map[string]bool) string 
 	switch {
 	case l == "":
 		return "NOASSERTION"
-	case license.IsSPDXID(l), license.IsSPDXExpression(l):
-		return l
+	}
+	if c, ok := license.SPDX(l); ok {
+		return c
 	}
 	ref := strings.Trim(spdxIDUnsafe.ReplaceAllString(l, "-"), "-")
 	if ref == "" {

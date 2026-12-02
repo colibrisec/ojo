@@ -87,7 +87,8 @@ func TestSBOMLicenses(t *testing.T) {
 	if len(c[1].Licenses) != 1 || c[1].Licenses[0].Expression != "MIT OR Apache-2.0" {
 		t.Errorf("expression: %+v", c[1].Licenses)
 	}
-	if len(c[2].Licenses) != 1 || c[2].Licenses[0].License == nil || c[2].Licenses[0].License.Name != "GPLv2+ and LGPLv2+" || c[2].Licenses[0].License.ID != "" {
+	// A distribution's own license names are canonicalized to SPDX.
+	if len(c[2].Licenses) != 1 || c[2].Licenses[0].Expression != "GPL-2.0-or-later AND LGPL-2.0-or-later" {
 		t.Errorf("distro-name: %+v", c[2].Licenses)
 	}
 	if len(c[3].Licenses) != 0 {

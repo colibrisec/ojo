@@ -14,7 +14,7 @@ func TestSPDX(t *testing.T) {
 	pkgs := []model.Package{
 		{Name: "django", Version: "3.2.0", Ecosystem: model.EcosystemPyPI, Source: "a/requirements.txt"},
 		{Name: "django", Version: "3.2.0", Ecosystem: model.EcosystemPyPI, Source: "b/requirements.txt", License: "BSD-3-Clause"},
-		{Name: "bash", Version: "5.2", Ecosystem: "Debian:12", Source: "dpkg", License: "GPLv3+"},
+		{Name: "bash", Version: "5.2", Ecosystem: "Debian:12", Source: "dpkg", License: "Vendor Terms v3+"},
 		{Name: "lodash", Version: "4.17.21", Ecosystem: model.EcosystemNpm, License: "MIT OR Apache-2.0"},
 	}
 	var buf bytes.Buffer
@@ -40,10 +40,10 @@ func TestSPDX(t *testing.T) {
 		licenses[p.Name] = p.LicenseDeclared
 		purls[p.Name] = p.ExternalRefs[0].ReferenceLocator
 	}
-	if licenses["django"] != "BSD-3-Clause" || licenses["lodash"] != "MIT OR Apache-2.0" || licenses["bash"] != "LicenseRef-GPLv3" {
+	if licenses["django"] != "BSD-3-Clause" || licenses["lodash"] != "MIT OR Apache-2.0" || licenses["bash"] != "LicenseRef-Vendor-Terms-v3" {
 		t.Errorf("got licenses %v", licenses)
 	}
-	if len(doc.ExtractedLicenses) != 1 || doc.ExtractedLicenses[0].LicenseID != "LicenseRef-GPLv3" || doc.ExtractedLicenses[0].Name != "GPLv3+" {
+	if len(doc.ExtractedLicenses) != 1 || doc.ExtractedLicenses[0].LicenseID != "LicenseRef-Vendor-Terms-v3" || doc.ExtractedLicenses[0].Name != "Vendor Terms v3+" {
 		t.Errorf("got extracted licenses %+v", doc.ExtractedLicenses)
 	}
 	if purls["bash"] != "pkg:deb/debian/bash@5.2?distro=debian-12" {

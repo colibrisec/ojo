@@ -56,7 +56,7 @@ func imageCmd() *cobra.Command {
 			}
 			runSignature, rest := takeScanner(scanners, "signature")
 			runSecret, rest := takeScanner(rest, "secret")
-			runVuln, runLicense, err := packageScanners("image", rest, cfg.License)
+			runVuln, runLicense, err := packageScanners("image", rest)
 			if err != nil {
 				return fmt.Errorf("%w (ojo image also takes secret and signature)", err)
 			}

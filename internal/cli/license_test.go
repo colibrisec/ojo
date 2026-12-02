@@ -52,12 +52,28 @@ func TestFsCmd_LicenseScannerCleanPolicy(t *testing.T) {
 	}
 }
 
-func TestFsCmd_LicenseScannerNeedsPolicy(t *testing.T) {
+func TestFsCmd_LicenseScannerDefaultPolicy(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, ".ojo.yaml", "scanners: license\n")
-	_, err := run(t, dir, "--config", filepath.Join(dir, ".ojo.yaml"))
-	if err == nil || !strings.Contains(err.Error(), "needs a policy") {
-		t.Errorf("expected a missing-policy error, got %v", err)
+	write(t, dir, "requirements.txt", "django==3.2.0\nmysql-connector==8.0.0\npsycopg2==2.9\ncertifi==2024.1\nmongo-thing==1.0\n")
+	write(t, dir, ".ojo.yaml", "scanners: secret,license\n")
+	stubLicenses(t, map[string]string{
+		"django":          "BSD License",
+		"mysql-connector": "GNU General Public License v2 (GPLv2)",
+		"psycopg2":        "LGPLv3+",
+		"certifi":         "MPL-2.0",
+		"mongo-thing":     "SSPL",
+	})
+	out, err := run(t, dir, "--config", filepath.Join(dir, ".ojo.yaml"))
+	if !errors.Is(err, ErrFindingsFound) {
+		t.Fatalf("expected ErrFindingsFound, got %v: %s", err, out)
+	}
+	for _, want := range []string{"No license policy", "license-copyleft", "mysql-connector@8.0.0", "GPL-2.0-only", "psycopg2@2.9", "license-weak-copyleft", "certifi@2024.1", "license-forbidden", "SSPL-1.0"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	if strings.Contains(out, "django@3.2.0 is licensed") {
+		t.Errorf("a permissive license was flagged: %s", out)
 	}
 }
 
@@ -108,10 +124,18 @@ func TestImageCmd_UnknownScanner(t *testing.T) {
 	}
 }
 
-func TestImageCmd_LicenseScannerNeedsPolicy(t *testing.T) {
-	_, err := runImage(t, "--scanners", "license", "--config", writePolicy(t, "format: table\n"), "alpine:latest")
-	if err == nil || !strings.Contains(err.Error(), "needs a policy") {
-		t.Errorf("expected a missing-policy error, got %v", err)
+func TestImageCmd_LicenseScannerDefaultPolicy(t *testing.T) {
+	stubImageScan(t, []model.Package{
+		{Name: "bash", Version: "5.2", Ecosystem: "Debian:12", Source: "dpkg", License: "GPL-3+"},
+		{Name: "libgcc", Version: "12", Ecosystem: "Debian:12", Source: "dpkg", License: "GPL-3.0-or-later WITH GCC-exception-3.1"},
+		{Name: "rpm-style", Version: "1", Ecosystem: "Debian:12", Source: "dpkg", License: "MIT or GPLv2+"},
+	}, "debian 12", nil)
+	out, err := runImage(t, "--scanners", "license", "--config", writePolicy(t, "format: table\n"), "debian:12")
+	if !errors.Is(err, ErrFindingsFound) {
+		t.Fatalf("expected ErrFindingsFound, got %v: %s", err, out)
+	}
+	if !strings.Contains(out, "bash@5.2") || strings.Contains(out, "libgcc@12 is licensed") || strings.Contains(out, "rpm-style@1 is licensed") {
+		t.Errorf("want only bash flagged (libgcc has a runtime exception, rpm-style can be taken as MIT): %s", out)
 	}
 }
 

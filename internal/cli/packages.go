@@ -84,21 +84,11 @@ func warnUnscannable(cmd *cobra.Command, root string, unpinned []manifest.Unscan
 // licenseScan checks the packages discovered under root against the
 // .ojo.yaml license policy.
 func licenseScan(cmd *cobra.Command, root string, cfg config.License, noLookup bool) ([]model.Issue, error) {
-	if err := requirePolicy(cfg); err != nil {
-		return nil, err
-	}
 	pkgs, err := manifest.Discover(root)
 	if err != nil {
 		return nil, fmt.Errorf("discovering manifests: %w", err)
 	}
 	return checkLicenses(cmd, pkgs, cfg, noLookup), nil
-}
-
-func requirePolicy(cfg config.License) error {
-	if len(cfg.Allow) == 0 && len(cfg.Deny) == 0 && cfg.Unknown != "fail" {
-		return fmt.Errorf("the license scanner needs a policy: set license.allow or license.deny in .ojo.yaml")
-	}
-	return nil
 }
 
 // checkLicenses looks up pkgs' licenses and checks them against cfg,
@@ -107,6 +97,9 @@ func checkLicenses(cmd *cobra.Command, pkgs []model.Package, cfg config.License,
 	fmt.Fprintln(cmd.ErrOrStderr(), "Running license scan...")
 	pkgs = withLicenses(cmd, pkgs, noLookup)
 	policy := license.Policy{Allow: cfg.Allow, Deny: cfg.Deny, Exceptions: cfg.Exceptions, FailUnknown: cfg.Unknown == "fail"}
+	if policy.IsDefault() {
+		fmt.Fprintln(cmd.ErrOrStderr(), "No license policy in .ojo.yaml: reporting copyleft licenses (forbidden CRITICAL, copyleft HIGH, weak copyleft MEDIUM)")
+	}
 	issues, unknown := policy.Check(pkgs)
 	if len(unknown) > 0 && (cfg.Unknown == "" || cfg.Unknown == "warn") {
 		const shown = 5
@@ -139,7 +132,7 @@ func takeScanner(scanners, name string) (bool, string) {
 	return found, strings.Join(rest, ",")
 }
 
-func packageScanners(cmd string, scanners string, cfg config.License) (vuln, lic bool, err error) {
+func packageScanners(cmd string, scanners string) (vuln, lic bool, err error) {
 	for _, s := range strings.Split(scanners, ",") {
 		switch strings.TrimSpace(s) {
 		case "vuln":
@@ -151,8 +144,5 @@ func packageScanners(cmd string, scanners string, cfg config.License) (vuln, lic
 			return false, false, fmt.Errorf("unknown scanner %q for ojo %s (available: vuln, license)", strings.TrimSpace(s), cmd)
 		}
 	}
-	if lic {
-		err = requirePolicy(cfg)
-	}
-	return vuln, lic, err
+	return vuln, lic, nil
 }

@@ -8,10 +8,12 @@ import (
 	"github.com/colibrisec/ojo/internal/model"
 )
 
-// Policy is an allow or deny list of licenses. Entries are SPDX IDs or
-// free-form names, matched case-insensitively; a trailing "*" matches a
-// prefix ("GPL-*"). Exceptions are package names ("name" or
-// "name@version") the policy doesn't apply to.
+// Policy is an allow or deny list of licenses. Entries are SPDX IDs,
+// free-form names (matched case-insensitively), or a category ("forbidden",
+// "copyleft", "weak-copyleft"); a trailing "*" matches a prefix ("GPL-*").
+// Exceptions are package names ("name" or "name@version") the policy
+// doesn't apply to. With neither list set, the default policy reports every
+// copyleft license, at a severity set by its category.
 type Policy struct {
 	Allow      []string
 	Deny       []string
@@ -42,7 +44,18 @@ func (p Policy) Check(pkgs []model.Package) (issues []model.Issue, unknown []mod
 			continue
 		}
 
-		expr := parseExpression(lic)
+		expr := parse(lic)
+		shown := lic
+		if c := expr.String(); c != lic {
+			shown = lic + " (" + c + ")"
+		}
+		if len(p.Allow) == 0 && len(p.Deny) == 0 {
+			if is, ok := defaultIssue(pkg, expr.category(), shown); ok {
+				issues = append(issues, is)
+			}
+			continue
+		}
+		lic = shown
 		if len(p.Allow) > 0 {
 			if !expr.eval(func(l leaf) bool { return matchesAny(p.Allow, l) }) {
 				issues = append(issues, issue(pkg, "license-not-allowed", "HIGH", "License not allowed",
@@ -57,6 +70,26 @@ func (p Policy) Check(pkgs []model.Package) (issues []model.Issue, unknown []mod
 	}
 	sort.SliceStable(issues, func(i, j int) bool { return issues[i].File < issues[j].File })
 	return issues, unknown
+}
+
+// IsDefault reports whether p has no allow or deny list, so the default
+// copyleft policy applies.
+func (p Policy) IsDefault() bool { return len(p.Allow) == 0 && len(p.Deny) == 0 }
+
+func defaultIssue(pkg model.Package, c Category, lic string) (model.Issue, bool) {
+	id := pkg.Name + "@" + pkg.Version
+	switch c {
+	case CategoryForbidden:
+		return issue(pkg, "license-forbidden", "CRITICAL", "Forbidden license",
+			fmt.Sprintf("%s is licensed %s, which restricts commercial use or extends copyleft to software that only uses it over a network", id, lic)), true
+	case CategoryCopyleft:
+		return issue(pkg, "license-copyleft", "HIGH", "Copyleft license",
+			fmt.Sprintf("%s is licensed %s, a copyleft license: software that includes or links it may have to be released under the same license", id, lic)), true
+	case CategoryWeakCopyleft:
+		return issue(pkg, "license-weak-copyleft", "MEDIUM", "Weak copyleft license",
+			fmt.Sprintf("%s is licensed %s, a weak copyleft license: changes to its own files must be shared under the same license", id, lic)), true
+	}
+	return model.Issue{}, false
 }
 
 func (p Policy) excepted(pkg model.Package) bool {
@@ -90,7 +123,11 @@ func matchesAny(entries []string, l leaf) bool {
 	if l.exception != "" {
 		full += " WITH " + l.exception
 	}
+	cat := leafCategory(l).String()
 	for _, e := range entries {
+		if cat != "" && strings.EqualFold(strings.TrimSpace(e), cat) {
+			return true
+		}
 		if matchEntry(e, full) || matchEntry(e, l.id) {
 			return true
 		}
@@ -128,6 +165,23 @@ type expr struct {
 	op       string // "AND", "OR", or "" for a leaf
 	leaf     leaf
 	children []expr
+}
+
+func (e expr) String() string {
+	if e.op == "" {
+		if e.leaf.exception != "" {
+			return e.leaf.id + " WITH " + e.leaf.exception
+		}
+		return e.leaf.id
+	}
+	parts := make([]string, len(e.children))
+	for i, c := range e.children {
+		parts[i] = c.String()
+		if c.op != "" {
+			parts[i] = "(" + parts[i] + ")"
+		}
+	}
+	return strings.Join(parts, " "+e.op+" ")
 }
 
 func (e expr) eval(ok func(leaf) bool) bool {

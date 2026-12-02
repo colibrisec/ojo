@@ -279,6 +279,11 @@ func sbomLicenses(l string) *cdx.Licenses {
 	switch {
 	case l == "":
 		return nil
+	}
+	if c, ok := license.SPDX(l); ok {
+		l = c
+	}
+	switch {
 	case license.IsSPDXID(l):
 		return &cdx.Licenses{{License: &cdx.License{ID: l}}}
 	case license.IsSPDXExpression(l):
