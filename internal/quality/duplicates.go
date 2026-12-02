@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/colibrisec/ojo/internal/model"
-	"github.com/colibrisec/ojo/internal/walk"
 )
 
 // Deliberately line-based, not token/AST-based: duplication detection
@@ -48,7 +47,7 @@ type dupWindowRef struct {
 
 func scanDuplicates(root string, window int) ([]model.Issue, error) {
 	files := map[string][]dupLine{}
-	err := walk.Walk(root, func(path string, d fs.DirEntry) error {
+	err := walkSource(root, func(path string, d fs.DirEntry) error {
 		if !dupExtensions[filepath.Ext(path)] {
 			return nil
 		}

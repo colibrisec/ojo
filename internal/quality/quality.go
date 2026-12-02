@@ -104,6 +104,12 @@ func Scan(root string, th Thresholds) ([]model.Issue, error) {
 	}
 	issues = append(issues, dupIssues...)
 
+	smellIssues, err := scanSmells(root)
+	if err != nil {
+		return nil, err
+	}
+	issues = append(issues, smellIssues...)
+
 	todoIssues, err := scanTODOComments(root)
 	if err != nil {
 		return nil, err

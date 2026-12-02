@@ -9,7 +9,6 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 
 	"github.com/colibrisec/ojo/internal/model"
-	"github.com/colibrisec/ojo/internal/walk"
 )
 
 var (
@@ -45,7 +44,7 @@ func jsLangForPath(path string) *gts.Language {
 
 func scanJS(root string, th Thresholds) ([]model.Issue, error) {
 	var issues []model.Issue
-	err := walk.Walk(root, func(path string, d fs.DirEntry) error {
+	err := walkSource(root, func(path string, d fs.DirEntry) error {
 		lang := jsLangForPath(path)
 		if lang == nil {
 			return nil

@@ -2,7 +2,9 @@
 
 > Rule counts and behavior below reflect the current `main` branch, which moves faster than tagged releases. See [GitHub Releases](https://github.com/colibrisec/ojo/releases) for what's actually included in the version you're running.
 
-Maintainability smells, not vulnerabilities: cyclomatic complexity, function length, nesting depth, parameter count, cross-file duplicate code, and tracked TODO/FIXME comments. Covers Go, Python, JavaScript/TypeScript, PHP, Ruby, and Java.
+Maintainability smells, not vulnerabilities: cyclomatic complexity, function length, nesting depth, parameter count, cross-file duplicate code, generic exceptions, duplicated string literals, unused local variables, and tracked TODO/FIXME comments. Covers Go, Python, JavaScript/TypeScript, PHP, Ruby, and Java. Every finding has category `code-smell`.
+
+Generated and minified files are skipped: anything under `dist/`, `build/`, `coverage/`, `.next/`, `.nuxt/` or `bower_components/`, `*.min.*` and `*.bundle.*` files, and files with a line over 1,000 characters.
 
 Off by default — enable with `--scanners quality`.
 
@@ -17,6 +19,9 @@ This is a genuinely different problem shape from the [SAST scanner](sast.md) and
 | `quality-nesting-depth` | LOW | 4 | Nested control-flow blocks (if/for/while/switch/try) deeper than that |
 | `quality-parameter-count` | LOW | 5 | A function/method taking more parameters than that |
 | `quality-duplicate-code` | MEDIUM | 10 significant lines, ≥100 non-whitespace chars | A block of code that also appears elsewhere in the scanned tree, reported once at its first occurrence with the other locations listed |
+| `quality-generic-exception` | LOW | n/a | Catching or throwing a generic exception: Java `catch (Exception/Throwable/RuntimeException/Error)`, `throw new Exception(...)`, `throws Exception`; PHP `catch (\Exception/\Throwable)`, `throw new \Exception`; Python bare `except:`, `except Exception/BaseException`, `raise Exception`; Ruby `rescue Exception`, `raise Exception` (SonarQube S112/S2221) |
+| `quality-duplicated-literal` | LOW | 3 uses, 5+ chars (10+ in JS/TS) | The same string literal repeated in one file, reported once at its first use (S1192). Imports, annotations, docstrings, struct tags and JSX attribute values aren't counted |
+| `quality-unused-variable` | LOW | n/a | A function's local variable that's assigned but never read (S1481), in Python, JS/TS, PHP, Ruby and Java (Go's compiler already rejects them). Names starting with `_` are skipped, as are functions that read variables by name (`locals()`, `compact()`, `extract()`, `$$`, `binding`, `eval`) |
 | `quality-todo-comment` | INFO | n/a | A comment containing `TODO`/`FIXME`/`HACK`/`XXX` (SonarQube's own S1135/S1134, generalized to the four markers real codebases actually use) |
 
 The thresholds in the table are defaults. Override any of them in `.ojo.yaml` (a key you leave out keeps its default):
