@@ -61,7 +61,7 @@ func imageCmd() *cobra.Command {
 			}
 			runSignature, rest := takeScanner(scanners, "signature")
 			runSecret, rest := takeScanner(rest, "secret")
-			runVuln, runLicense, err := packageScanners("image", rest, cfg.License)
+			runVuln, runLicense, err := packageScanners("image", rest)
 			if err != nil {
 				return fmt.Errorf("%w (ojo image also takes secret and signature)", err)
 			}
@@ -128,7 +128,7 @@ func imageCmd() *cobra.Command {
 			}
 			issues := res.Issues
 			if runLicense {
-				issues = checkLicenses(cmd, pkgs, cfg.License, noLicenseLookup)
+				issues = append(issues, checkLicenses(cmd, pkgs, cfg.License, noLicenseLookup)...)
 			}
 			return writeFindings(cmd, fmt.Sprintf("%s (%s)", ref, osLabel), findings, issues, findingsOutput{
 				format: format, ignoreFile: ignoreFile, vexFile: vexFile, kev: kevFlag, sarifOmitSuppressed: sarifOmitSuppressed, failOn: failOnLevel, offline: off.offline,

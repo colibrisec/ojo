@@ -46,7 +46,7 @@ $ ojo fs -f sbom --cyclonedx-version 1.4 . > sbom.json
 
 ## Licenses
 
-Each component carries its license where one can be determined, written as an SPDX license ID, an SPDX expression, or — for a name that isn't a recognized SPDX identifier, such as a distribution's own `GPLv2+` — a free-form license name.
+Each component carries its license where one can be determined, written as an SPDX license ID, an SPDX expression, or a free-form license name. Common non-SPDX spellings are converted to their SPDX identifier first: `Apache License, Version 2.0` and `Apache 2.0` become `Apache-2.0`, PyPI classifiers such as `License :: OSI Approved :: MIT License` become `MIT`, and distribution names such as Debian's `GPL-2+` or RPM's `GPLv2+ and LGPLv2+` become `GPL-2.0-or-later` and `GPL-2.0-or-later AND LGPL-2.0-or-later`. Anything ojo can't map stays a free-form name.
 
 Where the license comes from:
 

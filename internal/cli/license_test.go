@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/colibrisec/ojo/internal/image"
 	"github.com/colibrisec/ojo/internal/model"
 )
 
@@ -52,12 +54,28 @@ func TestFsCmd_LicenseScannerCleanPolicy(t *testing.T) {
 	}
 }
 
-func TestFsCmd_LicenseScannerNeedsPolicy(t *testing.T) {
+func TestFsCmd_LicenseScannerDefaultPolicy(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, ".ojo.yaml", "scanners: license\n")
-	_, err := run(t, dir, "--config", filepath.Join(dir, ".ojo.yaml"))
-	if err == nil || !strings.Contains(err.Error(), "needs a policy") {
-		t.Errorf("expected a missing-policy error, got %v", err)
+	write(t, dir, "requirements.txt", "django==3.2.0\nmysql-connector==8.0.0\npsycopg2==2.9\ncertifi==2024.1\nmongo-thing==1.0\n")
+	write(t, dir, ".ojo.yaml", "scanners: secret,license\n")
+	stubLicenses(t, map[string]string{
+		"django":          "BSD License",
+		"mysql-connector": "GNU General Public License v2 (GPLv2)",
+		"psycopg2":        "LGPLv3+",
+		"certifi":         "MPL-2.0",
+		"mongo-thing":     "SSPL",
+	})
+	out, err := run(t, dir, "--config", filepath.Join(dir, ".ojo.yaml"))
+	if !errors.Is(err, ErrFindingsFound) {
+		t.Fatalf("expected ErrFindingsFound, got %v: %s", err, out)
+	}
+	for _, want := range []string{"No license policy", "license-copyleft", "mysql-connector@8.0.0", "GPL-2.0-only", "psycopg2@2.9", "license-weak-copyleft", "certifi@2024.1", "license-forbidden", "SSPL-1.0"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in %s", want, out)
+		}
+	}
+	if strings.Contains(out, "django@3.2.0 is licensed") {
+		t.Errorf("a permissive license was flagged: %s", out)
 	}
 }
 
@@ -108,10 +126,25 @@ func TestImageCmd_UnknownScanner(t *testing.T) {
 	}
 }
 
-func TestImageCmd_LicenseScannerNeedsPolicy(t *testing.T) {
-	_, err := runImage(t, "--scanners", "license", "--config", writePolicy(t, "format: table\n"), "alpine:latest")
-	if err == nil || !strings.Contains(err.Error(), "needs a policy") {
-		t.Errorf("expected a missing-policy error, got %v", err)
+func TestImageCmd_LicenseScannerDefaultPolicy(t *testing.T) {
+	node := "usr/lib/node_modules/app/package-lock.json"
+	stubImageScan(t, []model.Package{
+		{Name: "bash", Version: "5.2", Ecosystem: "Debian:12", Source: "dpkg", License: "GPL-3+"},
+		{Name: "gpl-lib", Version: "1", Ecosystem: model.EcosystemNpm, Source: node, License: "GPL-3+"},
+		{Name: "runtime", Version: "1", Ecosystem: model.EcosystemNpm, Source: node, License: "GPL-3.0-or-later WITH GCC-exception-3.1"},
+		{Name: "dual", Version: "1", Ecosystem: model.EcosystemNpm, Source: node, License: "MIT or GPLv2+"},
+	}, "debian 12", nil)
+	out, err := runImage(t, "--scanners", "license", "--config", writePolicy(t, "format: table\n"), "debian:12")
+	if !errors.Is(err, ErrFindingsFound) {
+		t.Fatalf("expected ErrFindingsFound, got %v: %s", err, out)
+	}
+	if !strings.Contains(out, "gpl-lib@1") || !strings.Contains(out, "1 OS package(s) aren't checked") {
+		t.Errorf("want gpl-lib flagged and the OS package skipped: %s", out)
+	}
+	for _, not := range []string{"bash@5.2 is", "runtime@1 is", "dual@1 is"} {
+		if strings.Contains(out, not) {
+			t.Errorf("%s shouldn't be flagged: %s", not, out)
+		}
 	}
 }
 
@@ -129,5 +162,21 @@ func TestSBOMCmd_LicenseScanner(t *testing.T) {
 	}
 	if !strings.Contains(out, "license-not-allowed") || !strings.Contains(out, "glibc@2.38-1.fc39") || strings.Contains(out, "django@3.2.0 is licensed") {
 		t.Errorf("expected only glibc to be flagged, got %q", out)
+	}
+}
+
+func TestImageCmd_LicenseKeepsOtherScannersIssues(t *testing.T) {
+	old := imageScan
+	imageScan = func(ctx context.Context, ref string, opts image.Options) (image.Result, error) {
+		return image.Result{
+			Packages: []model.Package{{Name: "gpl-lib", Version: "1", Ecosystem: model.EcosystemNpm, Source: "app/package-lock.json", License: "GPL-3.0-only"}},
+			OS:       "debian 12",
+			Issues:   []model.Issue{{Scanner: "signature", RuleID: "image-unsigned", Severity: "MEDIUM", File: "x"}},
+		}, nil
+	}
+	t.Cleanup(func() { imageScan = old })
+	out, err := runImage(t, "--scanners", "license,signature", "--config", writePolicy(t, "format: table\n"), "debian:12")
+	if !errors.Is(err, ErrFindingsFound) || !strings.Contains(out, "image-unsigned") || !strings.Contains(out, "license-copyleft") {
+		t.Errorf("want both the signature and license findings, got %v: %s", err, out)
 	}
 }

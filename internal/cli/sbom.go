@@ -54,7 +54,7 @@ func sbomCmd() *cobra.Command {
 				return err
 			}
 
-			runVuln, runLicense, err := packageScanners("sbom", scanners, cfg.License)
+			runVuln, runLicense, err := packageScanners("sbom", scanners)
 			if err != nil {
 				return err
 			}

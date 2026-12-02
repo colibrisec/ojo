@@ -113,7 +113,7 @@ Maintainability smells (complexity, length, nesting, parameter count, duplicate 
 
 ### `--scanners license`
 
-Checks dependency licenses against the `license` policy in `.ojo.yaml` (an allow or deny list). Off by default, and an error without a policy. See [License scanner](../guide/scanner/license.md).
+Checks dependency licenses against the `license` policy in `.ojo.yaml` (an allow or deny list), or by default reports copyleft licenses. Off by default. See [License scanner](../guide/scanner/license.md).
 
 ### `--no-license-lookup`
 
