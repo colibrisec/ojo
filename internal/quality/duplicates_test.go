@@ -1,6 +1,7 @@
 package quality
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,8 +34,8 @@ func TestScanDuplicatesFindsRealDuplicateBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(issues) != 2 {
-		t.Fatalf("expected 2 quality-duplicate-code issues (one per occurrence), got %d: %+v", len(issues), issues)
+	if len(issues) != 1 || !strings.HasSuffix(issues[0].File, "a.go") || !strings.Contains(issues[0].Message, "b.go:3") {
+		t.Fatalf("expected one quality-duplicate-code issue at the first copy naming the second, got %d: %+v", len(issues), issues)
 	}
 	for _, i := range issues {
 		if i.RuleID != "quality-duplicate-code" {
@@ -100,7 +101,35 @@ func TestScanDuplicatesHonoursWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(issues) != 2 {
-		t.Errorf("expected both copies reported with a 4-line window, got %+v", issues)
+	if len(issues) != 1 {
+		t.Errorf("expected the duplicate reported once with a 4-line window, got %+v", issues)
+	}
+}
+
+// fixtureThresholds are the defaults with the 50-line function limit the
+// per-language fixtures were written against.
+var fixtureThresholds = func() Thresholds {
+	th := DefaultThresholds
+	th.FunctionLines = 50
+	return th
+}()
+
+func TestScanDuplicatesReportsLongBlockOnce(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&b, "result%d := transform(input%d, options.Value%d)\n", i, i, i)
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"a.go", "b.go", "c.go"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(b.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issues, err := scanDuplicates(dir, DefaultThresholds.DuplicateLines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 1 || !strings.Contains(issues[0].Message, "lines 1-40 (40 lines)") || !strings.Contains(issues[0].Message, "b.go:1") || !strings.Contains(issues[0].Message, "c.go:1") {
+		t.Fatalf("want one finding for the whole 40-line block in three files, got %+v", issues)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -178,5 +179,23 @@ func TestRespectGitignore_UnresolvableWorkingDirectoryIsNoop(t *testing.T) {
 	gitIgnored = map[string]bool{"/ignored": true}
 	if isGitIgnored("relative") {
 		t.Error("a path that cannot be made absolute must not be reported as ignored")
+	}
+}
+
+func TestWalkSkipsVirtualenvs(t *testing.T) {
+	root := t.TempDir()
+	for _, f := range []string{"app.py", "env/pyvenv.cfg", "env/lib/site.py", "src/__pycache__/x.pyc", "src/main.py"} {
+		p := filepath.Join(root, filepath.FromSlash(f))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, nil, 0o644)
+	}
+	var got []string
+	Walk(root, func(path string, _ fs.DirEntry) error {
+		rel, _ := filepath.Rel(root, path)
+		got = append(got, filepath.ToSlash(rel))
+		return nil
+	})
+	if strings.Join(got, ",") != "app.py,src/main.py" {
+		t.Errorf("got %v", got)
 	}
 }
