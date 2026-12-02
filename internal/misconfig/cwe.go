@@ -10,6 +10,13 @@ package misconfig
 var ruleCWEs = map[string][]string{
 	"dockerfile-secret-env": {"CWE-798"},
 
+	"gha-script-injection":       {"CWE-78", "CWE-94"},
+	"gha-untrusted-checkout":     {"CWE-829", "CWE-94"},
+	"gha-unpinned-action":        {"CWE-829"},
+	"gha-permissions-write-all":  {"CWE-250"},
+	"gha-missing-permissions":    {"CWE-250"},
+	"gha-secret-in-workflow-env": {"CWE-200"},
+
 	"cfn-s3-public-acl":                     {"CWE-284"},
 	"cfn-s3-missing-public-access-block":    {"CWE-284"},
 	"cfn-s3-public-access-block-incomplete": {"CWE-284"},
