@@ -13,10 +13,10 @@ This is a genuinely different problem shape from the [SAST scanner](sast.md) and
 | Rule | Severity | Threshold | Detects |
 |---|---|---|---|
 | `quality-cyclomatic-complexity` | MEDIUM | 10 | McCabe complexity (1 + one per decision point) over threshold |
-| `quality-function-length` | LOW | 50 lines | A function/method/lambda/closure spanning more lines than that |
+| `quality-function-length` | LOW | 100 lines | A function/method/lambda/closure spanning more lines than that |
 | `quality-nesting-depth` | LOW | 4 | Nested control-flow blocks (if/for/while/switch/try) deeper than that |
 | `quality-parameter-count` | LOW | 5 | A function/method taking more parameters than that |
-| `quality-duplicate-code` | MEDIUM | 6 significant lines, ≥30 non-whitespace chars | A block of code that also appears elsewhere in the scanned tree |
+| `quality-duplicate-code` | MEDIUM | 10 significant lines, ≥100 non-whitespace chars | A block of code that also appears elsewhere in the scanned tree, reported once at its first occurrence with the other locations listed |
 | `quality-todo-comment` | INFO | n/a | A comment containing `TODO`/`FIXME`/`HACK`/`XXX` (SonarQube's own S1135/S1134, generalized to the four markers real codebases actually use) |
 
 The thresholds in the table are defaults. Override any of them in `.ojo.yaml` (a key you leave out keeps its default):
@@ -45,7 +45,7 @@ For every function/method/lambda/closure found (the same "what counts as a funct
 
 Deliberately **line-based, not token/AST-based** — a "least effort, still correct" choice specific to this one metric: duplication detection doesn't need language-aware parsing (both PMD's CPD and jscpd support plain lexical modes), and a line-based approach is language-agnostic for free, one algorithm for all six languages instead of six per-language token-stream extractors.
 
-Algorithm: normalize each file to its non-blank, whitespace-trimmed lines (keeping a mapping back to real line numbers); slide a 6-line window across every file, hashing each window; group by hash across the whole scanned tree. A hash with 2+ occurrences is a duplicate — each match is then *extended* forward line-by-line as far as every occurrence keeps matching in lock-step, so what's reported is the actual full duplicate block, not just the minimum 6-line window. Windows below ~30 non-whitespace characters are skipped (filters trivial matches like runs of `}`), and once a block is reported, later overlapping windows in the same file are skipped so one long duplicate doesn't produce a spam of findings.
+Algorithm: normalize each file to its non-blank, whitespace-trimmed lines (keeping a mapping back to real line numbers); slide a 10-line window (`min-duplicate-lines`) across every file, hashing each window; group by hash across the whole scanned tree. A hash with 2+ occurrences is a duplicate — each match is then *extended* forward line-by-line as far as every occurrence keeps matching in lock-step, so what's reported is the actual full duplicate block, not just the minimum window. Windows below 100 non-whitespace characters are skipped (filters trivial matches like runs of `}` and import lists). Groups are processed in source order, so a long duplicate is reported once from its first line at full length and its overlapping windows are skipped. Each duplicated block is one finding, at its first occurrence, naming every other copy.
 
 ## Tracked comments (TODO/FIXME/HACK/XXX)
 

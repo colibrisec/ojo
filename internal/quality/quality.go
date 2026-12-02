@@ -24,11 +24,11 @@ type Thresholds struct {
 }
 
 var DefaultThresholds = Thresholds{
-	FunctionLines:  50,
+	FunctionLines:  100,
 	Parameters:     5,
 	NestingDepth:   4,
 	Complexity:     10,
-	DuplicateLines: 6,
+	DuplicateLines: 10,
 }
 
 // funcMetrics holds the four per-function measurements for one function/

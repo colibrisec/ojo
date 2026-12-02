@@ -22,7 +22,7 @@ import (
 // specific to this metric.
 
 const (
-	dupMinChars = 30 // minimum non-whitespace characters in a window — filters trivial matches like runs of "}"
+	dupMinChars = 100 // minimum non-whitespace characters in a window — filters trivial matches like runs of "}" and import lists
 )
 
 var dupExtensions = map[string]bool{
@@ -85,14 +85,21 @@ func scanDuplicates(root string, window int) ([]model.Issue, error) {
 		}
 	}
 
-	// Sorted bucket order for deterministic output — map iteration order
-	// would otherwise make which occurrence "wins" the overlap-suppression
-	// race (see reportedThrough below) vary run to run.
+	// Buckets in source order of their first occurrence, so a long
+	// duplicate is reported once from its start, at full length, and the
+	// overlapping windows after it are suppressed (reportedThrough).
+	before := func(a, b dupWindowRef) bool {
+		if a.file != b.file {
+			return a.file < b.file
+		}
+		return a.start < b.start
+	}
 	hashes := make([]string, 0, len(buckets))
-	for h := range buckets {
+	for h, refs := range buckets {
+		sort.Slice(refs, func(i, j int) bool { return before(refs[i], refs[j]) })
 		hashes = append(hashes, h)
 	}
-	sort.Strings(hashes)
+	sort.Slice(hashes, func(i, j int) bool { return before(buckets[hashes[i]][0], buckets[hashes[j]][0]) })
 
 	reportedThrough := map[string]int{} // file -> index just past the last reported block, suppresses overlap spam from one long duplicate
 	var issues []model.Issue
@@ -119,12 +126,12 @@ func scanDuplicates(root string, window int) ([]model.Issue, error) {
 			locs[i] = fmt.Sprintf("%s:%d", r.file, r.lines[r.start].line)
 		}
 
-		for i, r := range kept {
-			others := append(append([]string{}, locs[:i]...), locs[i+1:]...)
-			endLine := r.lines[r.start+blockLen-1].line
-			issues = append(issues, newIssue("quality-duplicate-code", "MEDIUM", r.file, r.lines[r.start].line,
-				"Duplicate code block",
-				fmt.Sprintf("lines %d-%d duplicate %s", r.lines[r.start].line, endLine, strings.Join(others, ", "))))
+		// One finding per duplicated block, at its first occurrence.
+		first := kept[0]
+		issues = append(issues, newIssue("quality-duplicate-code", "MEDIUM", first.file, first.lines[first.start].line,
+			"Duplicate code block",
+			fmt.Sprintf("lines %d-%d (%d lines) are duplicated at %s", first.lines[first.start].line, first.lines[first.start+blockLen-1].line, blockLen, strings.Join(locs[1:], ", "))))
+		for _, r := range kept {
 			reportedThrough[r.file] = r.start + blockLen
 		}
 	}

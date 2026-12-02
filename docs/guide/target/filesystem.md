@@ -6,7 +6,7 @@ $ ojo fs [path]
 
 Scans a directory (default `.`) for dependency manifests, secrets, misconfiguration, and source-level SAST and code-quality issues (Go, Python, JS/TS, PHP, Ruby, Java). Which scanners run is controlled by [`--scanners`](../configuration.md).
 
-`node_modules/`, `.git/`, and `vendor/` are always skipped. Pass `--respect-gitignore` to also skip untracked files that git ignores (build output, coverage reports), so a local scan matches what CI sees in a fresh checkout — see the [CLI Reference](../../reference/cli.md#-respect-gitignore).
+`node_modules/`, `.git/`, `vendor/`, Python virtual environments (any directory with a `pyvenv.cfg`, such as `.venv/`) and Python caches (`__pycache__/`, `.tox/`, `.nox/`, `.mypy_cache/`, `.pytest_cache/`) are always skipped. Pass `--respect-gitignore` to also skip untracked files that git ignores (build output, coverage reports), so a local scan matches what CI sees in a fresh checkout — see the [CLI Reference](../../reference/cli.md#-respect-gitignore).
 
 ## Dependency discovery
 

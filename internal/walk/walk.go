@@ -3,15 +3,21 @@ package walk
 import (
 	"bytes"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 )
 
 var defaultSkipDirs = map[string]bool{
-	"node_modules": true,
-	".git":         true,
-	"vendor":       true,
+	"node_modules":  true,
+	".git":          true,
+	"vendor":        true,
+	"__pycache__":   true,
+	".tox":          true,
+	".nox":          true,
+	".mypy_cache":   true,
+	".pytest_cache": true,
 }
 
 var gitIgnored map[string]bool
@@ -53,7 +59,9 @@ func isGitIgnored(path string) bool {
 	return gitIgnored[abs]
 }
 
-// Walk visits every regular file under root, skipping common vendor/VCS directories.
+// Walk visits every regular file under root, skipping common vendor/VCS
+// directories and Python virtual environments (any directory holding a
+// pyvenv.cfg, whatever it's called).
 func Walk(root string, fn func(path string, d fs.DirEntry) error) error {
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -69,8 +77,16 @@ func Walk(root string, fn func(path string, d fs.DirEntry) error) error {
 			if defaultSkipDirs[d.Name()] {
 				return filepath.SkipDir
 			}
+			if path != root && isVirtualenv(path) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		return fn(path, d)
 	})
+}
+
+func isVirtualenv(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, "pyvenv.cfg"))
+	return err == nil
 }
