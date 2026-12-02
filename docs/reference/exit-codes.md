@@ -14,6 +14,8 @@ $ ojo fs . || echo "findings (or a scan error) — check output"
 
 Findings suppressed by `.ojoignore` or a `--vex-file` don't count toward the exit code, and neither does a `--kev` annotation. `-f sbom` never runs a scan, so it exits `0` unless something fails.
 
+With a [quality gate](../guide/review.md#quality-gate) configured, the gate decides instead: `1` when any of its conditions fails, and also when an explicit `--fail-on` threshold is met.
+
 ## Failing only on serious findings
 
 `--fail-on` (or `fail-on` in `.ojo.yaml`) sets the lowest severity that fails the run. Everything is still reported; only the exit code changes:

@@ -50,5 +50,6 @@ Output formats (-f/--format, every command):
 	root.AddCommand(imageCmd())
 	root.AddCommand(sbomCmd())
 	root.AddCommand(dbCmd())
+	root.AddCommand(reviewCmd())
 	return root
 }

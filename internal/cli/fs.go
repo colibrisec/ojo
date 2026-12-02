@@ -17,6 +17,7 @@ import (
 	"github.com/colibrisec/ojo/internal/misconfig"
 	"github.com/colibrisec/ojo/internal/quality"
 	"github.com/colibrisec/ojo/internal/report"
+	"github.com/colibrisec/ojo/internal/review"
 	"github.com/colibrisec/ojo/internal/sast"
 	"github.com/colibrisec/ojo/internal/secret"
 	"github.com/colibrisec/ojo/internal/vex"
@@ -41,6 +42,7 @@ func fsCmd() *cobra.Command {
 	var failOn string
 	var hotspots bool
 	var off offlineOpts
+	var rev reviewOpts
 
 	cmd := &cobra.Command{
 		Use:   "fs [path]",
@@ -207,6 +209,7 @@ func fsCmd() *cobra.Command {
 				}
 			}
 
+			review.Fingerprint(root, rep.Findings, rep.Issues)
 			kept, suppressedFindings, keptIssues, suppressedIssues := ignore.Apply(rep.Findings, rep.Issues, ignoreRules, root, time.Now())
 			rep.Findings, rep.Issues = kept, keptIssues
 			rep.SuppressedFindings, rep.SuppressedIssues = suppressedFindings, suppressedIssues
@@ -214,6 +217,10 @@ func fsCmd() *cobra.Command {
 				vexKept, vexSuppressed := vex.Apply(rep.Findings, vexStatements)
 				rep.Findings = vexKept
 				rep.SuppressedFindings = append(rep.SuppressedFindings, vexSuppressed...)
+			}
+			fail, err := rev.apply(cmd, &rep, cfg, failOnLevel, cmd.Flags().Changed("fail-on") || cfg.FailOn != "")
+			if err != nil {
+				return err
 			}
 
 			if gitlab {
@@ -269,7 +276,7 @@ func fsCmd() *cobra.Command {
 				}
 			}
 
-			if failsThreshold(failOnLevel, rep.Findings, rep.Issues) {
+			if fail {
 				return ErrFindingsFound // non-zero exit on findings, matches trivy/CI scanner convention
 			}
 			return nil
@@ -291,6 +298,7 @@ func fsCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&respectGitignore, "respect-gitignore", false, "skip untracked files that git ignores (e.g. build output, coverage reports); no effect outside a git repository")
 	cmd.Flags().BoolVar(&noLicenseLookup, "no-license-lookup", false, noLicenseLookupUsage)
 	off.register(cmd)
+	rev.register(cmd)
 	cmd.Flags().BoolVar(&hotspots, "hotspots", false, "with --scanners sast, also report security hotspots: code a person should review (weak random numbers, clear-text URLs, debug mode, world-writable files, disabled CSRF protection); also hotspots: true in .ojo.yaml")
 	cmd.Flags().StringVar(&vexFile, "vex-file", "", "path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)")
 	return cmd
