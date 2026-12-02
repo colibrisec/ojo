@@ -9,12 +9,12 @@ import (
 
 func TestHotspots(t *testing.T) {
 	files := map[string]string{
-		"a.php": "<?php\n// $t = rand();\n$t = mt_rand(1, 9);\n$id = random_int(1, 9);\n$api = \"http://api.partner.com/v1\";\n$l = \"http://localhost:8080\";\n$ns = \"http://www.w3.org/2000/svg\";\nini_set('display_errors', '1');\nchmod($p, 0777);\nclass V { protected $except = ['hook/*']; }\n",
-		"b.js": "const n = Math.random();\nfetch(\"http://example.com/x\");\n/* Math.random() */\nfs.mkdirSync(d, { mode: 0o777 });\n",
+		"a.php":       "<?php\n// $t = rand();\n$t = mt_rand(1, 9);\n$id = random_int(1, 9);\n$api = \"http://api.partner.com/v1\";\n$l = \"http://localhost:8080\";\n$ns = \"http://www.w3.org/2000/svg\";\nini_set('display_errors', '1');\nchmod($p, 0777);\nclass V { protected $except = ['hook/*']; }\n",
+		"b.js":        "const n = Math.random();\nfetch(\"http://example.com/x\");\n/* Math.random() */\nfs.mkdirSync(d, { mode: 0o777 });\n",
 		"settings.py": "DEBUG = True\nimport random\nc = random.randint(0, 9)\n",
-		"S.java": "class S { void c(HttpSecurity h) { h.csrf().disable(); Random r = new Random(); } }\n",
-		"c.rb": "class C\n  skip_before_action :verify_authenticity_token\nend\n",
-		"m.go": "package m\nimport \"math/rand\"\nfunc f() { os.Chmod(\"x\", 0777) }\n",
+		"S.java":      "class S { void c(HttpSecurity h) { h.csrf().disable(); Random r = new Random(); } }\n",
+		"c.rb":        "class C\n  skip_before_action :verify_authenticity_token\nend\n",
+		"m.go":        "package m\nimport \"math/rand\"\nfunc f() { os.Chmod(\"x\", 0777) }\n",
 	}
 	Hotspots = true
 	defer func() { Hotspots = false }()
