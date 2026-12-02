@@ -2,6 +2,7 @@ package license
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -50,7 +51,8 @@ func (p Policy) Check(pkgs []model.Package) (issues []model.Issue, unknown []mod
 			shown = lic + " (" + c + ")"
 		}
 		if len(p.Allow) == 0 && len(p.Deny) == 0 {
-			if is, ok := defaultIssue(pkg, expr.category(), shown); ok {
+			cat := expr.category()
+			if is, ok := defaultIssue(pkg, cat, strings.Join(expr.leavesIn(cat), ", ")); ok {
 				issues = append(issues, is)
 			}
 			continue
@@ -75,6 +77,29 @@ func (p Policy) Check(pkgs []model.Package) (issues []model.Issue, unknown []mod
 // IsDefault reports whether p has no allow or deny list, so the default
 // copyleft policy applies.
 func (p Policy) IsDefault() bool { return len(p.Allow) == 0 && len(p.Deny) == 0 }
+
+// leavesIn lists the distinct licenses of category c in the expression,
+// skipping OR branches a more permissive choice makes irrelevant.
+func (e expr) leavesIn(c Category) []string {
+	var out []string
+	var walk func(expr)
+	walk = func(e expr) {
+		if e.op == "OR" && e.category() < c {
+			return
+		}
+		if e.op == "" {
+			if leafCategory(e.leaf) == c && !slices.Contains(out, e.String()) {
+				out = append(out, e.String())
+			}
+			return
+		}
+		for _, ch := range e.children {
+			walk(ch)
+		}
+	}
+	walk(e)
+	return out
+}
 
 func defaultIssue(pkg model.Package, c Category, lic string) (model.Issue, bool) {
 	id := pkg.Name + "@" + pkg.Version

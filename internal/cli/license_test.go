@@ -125,17 +125,24 @@ func TestImageCmd_UnknownScanner(t *testing.T) {
 }
 
 func TestImageCmd_LicenseScannerDefaultPolicy(t *testing.T) {
+	node := "usr/lib/node_modules/app/package-lock.json"
 	stubImageScan(t, []model.Package{
 		{Name: "bash", Version: "5.2", Ecosystem: "Debian:12", Source: "dpkg", License: "GPL-3+"},
-		{Name: "libgcc", Version: "12", Ecosystem: "Debian:12", Source: "dpkg", License: "GPL-3.0-or-later WITH GCC-exception-3.1"},
-		{Name: "rpm-style", Version: "1", Ecosystem: "Debian:12", Source: "dpkg", License: "MIT or GPLv2+"},
+		{Name: "gpl-lib", Version: "1", Ecosystem: model.EcosystemNpm, Source: node, License: "GPL-3+"},
+		{Name: "runtime", Version: "1", Ecosystem: model.EcosystemNpm, Source: node, License: "GPL-3.0-or-later WITH GCC-exception-3.1"},
+		{Name: "dual", Version: "1", Ecosystem: model.EcosystemNpm, Source: node, License: "MIT or GPLv2+"},
 	}, "debian 12", nil)
 	out, err := runImage(t, "--scanners", "license", "--config", writePolicy(t, "format: table\n"), "debian:12")
 	if !errors.Is(err, ErrFindingsFound) {
 		t.Fatalf("expected ErrFindingsFound, got %v: %s", err, out)
 	}
-	if !strings.Contains(out, "bash@5.2") || strings.Contains(out, "libgcc@12 is licensed") || strings.Contains(out, "rpm-style@1 is licensed") {
-		t.Errorf("want only bash flagged (libgcc has a runtime exception, rpm-style can be taken as MIT): %s", out)
+	if !strings.Contains(out, "gpl-lib@1") || !strings.Contains(out, "1 OS package(s) aren't checked") {
+		t.Errorf("want gpl-lib flagged and the OS package skipped: %s", out)
+	}
+	for _, not := range []string{"bash@5.2 is", "runtime@1 is", "dual@1 is"} {
+		if strings.Contains(out, not) {
+			t.Errorf("%s shouldn't be flagged: %s", not, out)
+		}
 	}
 }
 

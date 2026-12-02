@@ -1,6 +1,7 @@
 package license
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/colibrisec/ojo/internal/model"
@@ -88,15 +89,17 @@ func TestDefaultPolicy(t *testing.T) {
 		pkg("mpl", "MPL-2.0"),
 		pkg("mit", "MIT"),
 		pkg("dual", "MIT OR AGPL-3.0-only"),
+		pkg("debian", "GPL-2+ AND BSD-3-clause AND (MIT OR GPL-3+) AND GPL-2"),
 	})
 	sev := map[string]string{}
 	for _, i := range issues {
 		sev[i.Match] = i.RuleID + " " + i.Severity
 	}
 	want := map[string]string{
-		"gpl@1.0.0":  "license-copyleft HIGH",
-		"agpl@1.0.0": "license-forbidden CRITICAL",
-		"mpl@1.0.0":  "license-weak-copyleft MEDIUM",
+		"gpl@1.0.0":    "license-copyleft HIGH",
+		"agpl@1.0.0":   "license-forbidden CRITICAL",
+		"mpl@1.0.0":    "license-weak-copyleft MEDIUM",
+		"debian@1.0.0": "license-copyleft HIGH",
 	}
 	if len(sev) != len(want) {
 		t.Errorf("got %v, want %v", sev, want)
@@ -107,7 +110,10 @@ func TestDefaultPolicy(t *testing.T) {
 		}
 	}
 	for _, i := range issues {
-		if i.Match == "gpl@1.0.0" && i.Message != "gpl@1.0.0 is licensed GPL-2.0+ (GPL-2.0-or-later), a copyleft license: software that includes or links it may have to be released under the same license" {
+		if i.Match == "debian@1.0.0" && !strings.HasPrefix(i.Message, "debian@1.0.0 is licensed GPL-2.0-or-later, GPL-2.0-only, a copyleft") {
+			t.Errorf("message should name only the copyleft licenses that apply: %q", i.Message)
+		}
+		if i.Match == "gpl@1.0.0" && i.Message != "gpl@1.0.0 is licensed GPL-2.0-or-later, a copyleft license: software that includes or links it may have to be released under the same license" {
 			t.Errorf("message: %q", i.Message)
 		}
 	}

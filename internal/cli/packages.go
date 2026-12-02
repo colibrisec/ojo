@@ -98,7 +98,18 @@ func checkLicenses(cmd *cobra.Command, pkgs []model.Package, cfg config.License,
 	pkgs = withLicenses(cmd, pkgs, noLookup)
 	policy := license.Policy{Allow: cfg.Allow, Deny: cfg.Deny, Exceptions: cfg.Exceptions, FailUnknown: cfg.Unknown == "fail"}
 	if policy.IsDefault() {
-		fmt.Fprintln(cmd.ErrOrStderr(), "No license policy in .ojo.yaml: reporting copyleft licenses (forbidden CRITICAL, copyleft HIGH, weak copyleft MEDIUM)")
+		var deps []model.Package
+		for _, p := range pkgs {
+			if !isOSPackage(p) {
+				deps = append(deps, p)
+			}
+		}
+		note := ""
+		if skipped := len(pkgs) - len(deps); skipped > 0 {
+			note = fmt.Sprintf("; %d OS package(s) aren't checked without a policy", skipped)
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "No license policy in .ojo.yaml: reporting copyleft licenses (forbidden CRITICAL, copyleft HIGH, weak copyleft MEDIUM)%s\n", note)
+		pkgs = deps
 	}
 	issues, unknown := policy.Check(pkgs)
 	if len(unknown) > 0 && (cfg.Unknown == "" || cfg.Unknown == "warn") {
@@ -114,6 +125,16 @@ func checkLicenses(cmd *cobra.Command, pkgs []model.Package, cfg config.License,
 		fmt.Fprintf(cmd.ErrOrStderr(), "warning: %d package(s) have no known license and weren't checked against the license policy: %s\n", len(unknown), strings.Join(names, ", "))
 	}
 	return issues
+}
+
+// isOSPackage reports whether p was installed by a distribution's package
+// manager rather than as an application dependency.
+func isOSPackage(p model.Package) bool {
+	switch p.Source {
+	case "dpkg", "apk", "rpm":
+		return true
+	}
+	return false
 }
 
 // packageScanners parses --scanners for commands that only check a package

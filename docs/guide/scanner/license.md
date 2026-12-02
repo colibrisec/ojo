@@ -35,7 +35,7 @@ Package licenses are converted to SPDX identifiers before they're matched: `Apac
 
 ## Default policy
 
-With no `allow` or `deny` list, ojo reports every copyleft license, by category:
+With no `allow` or `deny` list, ojo reports every copyleft license among your application dependencies, by category. Packages installed by a distribution's package manager in an image (`dpkg`, `apk`, `rpm`) aren't checked by the default policy: almost every base image is mostly GPL, and the distribution provides the source. Set an explicit `allow` or `deny` list to check them too.
 
 | Category | Licenses | Rule | Severity |
 |---|---|---|---|
@@ -43,7 +43,7 @@ With no `allow` or `deny` list, ojo reports every copyleft license, by category:
 | `copyleft` | `GPL-*`, `LGPL-*`, `GFDL-*`, `EUPL-*`, `OSL-*`, `CC-BY-SA-*`, `CC-BY-ND-*`, `Sleepycat`, `QPL-*`, `RPL-*`, `CPAL-*` | `license-copyleft` | HIGH |
 | `weak-copyleft` | `MPL-*`, `EPL-*`, `CDDL-*`, `CPL-*`, `MS-RL`, `APSL-*`, `IPL-*` | `license-weak-copyleft` | MEDIUM |
 
-GPL with a runtime-library exception (`GCC-exception-*`, `Autoconf-exception-3.0`, `Bison-exception-2.2`, `Libtool-exception`, `Font-exception-2.0`, `Linux-syscall-note`) isn't reported; with `Classpath-exception-2.0` it counts as weak copyleft. An `OR` expression is judged by its most permissive choice and an `AND` by its strictest part, so `MIT OR GPL-3.0-only` passes.
+GPL with a runtime-library exception (`GCC-exception-*`, `Autoconf-exception-3.0`, `Bison-exception-2.2`, `Libtool-exception`, `Font-exception-2.0`, `Linux-syscall-note`) isn't reported; with `Classpath-exception-2.0` it counts as weak copyleft. An `OR` expression is judged by its most permissive choice and an `AND` by its strictest part, so `MIT OR GPL-3.0-only` passes. A finding names the licenses that triggered it, not the package's whole license expression.
 
 Use `--fail-on high` to fail only on copyleft and forbidden licenses, or write your own list, for example `deny: [forbidden, copyleft]`.
 
