@@ -3,6 +3,7 @@ package secret
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -42,7 +43,7 @@ func TestScan_KeyLabelDoesNotShadowLaterSecretOnSameLine(t *testing.T) {
 	// match for the generic pattern than the real secret value -- the key
 	// name's low entropy must not cause the line to be skipped entirely.
 	dir := t.TempDir()
-	content := `{"env": {"OPENAI_API_KEY": "sk-proj-abcdefghijklmnopqrstuvwxyz1234567890ABCD"}}` + "\n"
+	content := `{"env": {"OPENAI_API_KEY": "sk-proj-Q7vLm2Xk9RtP4wZb8NcY3hJd6FsG1aKe5UoV0iTq"}}` + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -227,5 +228,40 @@ func TestScan_SkipsAWSDocumentationCredentials(t *testing.T) {
 	}
 	if len(issues) != 1 || issues[0].RuleID != "aws-access-key-id" || filepath.Base(issues[0].File) != "prod.env" {
 		t.Errorf("expected only the real-looking key in prod.env to be flagged, got %+v", issues)
+	}
+}
+
+func TestScan_DocumentationAndPlaceholdersAreNotSecrets(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"Db.php":       "<?php\n/**\n * Example: mysql://app:" + "S3cr3tPassw0rd@db.internal/app\n */\n$dsn = 'mysql://app:" + "Zq8vRm2Lx@db.internal/app';\n",
+		".env.example": "API_KEY=\"Kd8sLq2Xm9VzR4tW\"\n",
+		"config.yaml": "api_key: \"your-api-key-here\"\n" +
+			"token: \"${GITHUB_TOKEN}\"\n" +
+			"secret: \"%env(APP_SECRET)%\"\n" +
+			"password: \"completion_tokens\"\n" +
+			"api_token: \"Rb7Kx2Qm9Vt4Lz8N\"\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issues, err := Scan(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, i := range issues {
+		got[filepath.Base(i.File)+":"+strconv.Itoa(i.Line)+" "+i.RuleID] = true
+	}
+	want := []string{"Db.php:5 db-connection-string", "config.yaml:5 generic-secret-assignment"}
+	if len(got) != len(want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Errorf("missing %s in %v", w, got)
+		}
 	}
 }

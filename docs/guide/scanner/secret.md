@@ -25,6 +25,16 @@ Files are also skipped if they're binary (null byte in the first 512 bytes) or l
 
 `db-connection-string` skips a connection string whose password is a variable reference (`${DB_PASSWORD}`, `{{ .pw }}`, `%(pw)s`, `<password>`), and one that is plainly a local throwaway: the host is `localhost`, a loopback address or `host.docker.internal`, or a single-label service name such as `db` in a compose file, CI workflow, Markdown doc or `.example`/`.sample` file (in a Kubernetes or other deployment manifest that name is a production service, so it doesn't count), **and** the password equals the username or database name, or is a common default (`postgres`, `password`, `test`, `root`, `admin`, ...). Both conditions are required, so a strong password on `localhost`, or `root:root` on a routable host, is still reported. See `internal/secret/devdsn.go`.
 
+## Placeholders, templates and documentation
+
+The generic assignment rule (the noisiest, LOW severity) skips, in any file:
+
+- placeholder values: the test-file markers below, plus `your`, `here`, `replace`, `xxx`, `todo`, `insert`, `enter`, a value that names itself (`password`, `secret`, `token`, `api_key`), and template references (`${VAR}`, `{{ .x }}`, Symfony's `%env(X)%`, `<value>`, `env(...)`, `process.env`)
+- plain lowercase words with no digits, such as a JSON key named `completion_tokens` or `my-app-key`: names, not generated key material
+- example and template files: `.example`, `.dist`, `.sample`, `.template`, `.tmpl` (`.env.example`, `config.yml.dist`)
+
+`db-connection-string` and the generic rule also skip comment and docblock lines in source files, where connection strings are usually documentation examples. The rules for specific token formats still check comments: a real key that was commented out is still leaked.
+
 ## Test-file placeholder suppression
 
 A match is suppressed (not reported) when **both** of these hold:
