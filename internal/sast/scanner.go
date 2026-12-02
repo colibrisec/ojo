@@ -158,10 +158,14 @@ func Scan(root string) ([]model.Issue, error) {
 		}
 		if it.test {
 			got = dropTestExempt(got)
+		} else if Hotspots {
+			if src, err := os.ReadFile(it.path); err == nil {
+				got = append(got, scanHotspots(it.path, src)...)
+			}
 		}
 		issues = append(issues, got...)
 	}
-	return issues, nil
+	return categorize(issues), nil
 }
 
 // tsSpecFor returns the cross-file spec and grammar for a tree-sitter file.

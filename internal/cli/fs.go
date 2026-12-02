@@ -39,6 +39,7 @@ func fsCmd() *cobra.Command {
 	var sarifOmitSuppressed bool
 	var noLicenseLookup bool
 	var failOn string
+	var hotspots bool
 	var off offlineOpts
 
 	cmd := &cobra.Command{
@@ -174,7 +175,9 @@ func fsCmd() *cobra.Command {
 					rep.Issues = append(rep.Issues, issues...)
 				case "sast":
 					fmt.Fprintln(cmd.ErrOrStderr(), "Running sast scan...")
+					sast.Hotspots = hotspots || cfg.Hotspots && !cmd.Flags().Changed("hotspots")
 					issues, err := sast.Scan(root)
+					sast.Hotspots = false
 					if err != nil {
 						return fmt.Errorf("running sast: %w", err)
 					}
@@ -288,6 +291,7 @@ func fsCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&respectGitignore, "respect-gitignore", false, "skip untracked files that git ignores (e.g. build output, coverage reports); no effect outside a git repository")
 	cmd.Flags().BoolVar(&noLicenseLookup, "no-license-lookup", false, noLicenseLookupUsage)
 	off.register(cmd)
+	cmd.Flags().BoolVar(&hotspots, "hotspots", false, "with --scanners sast, also report security hotspots: code a person should review (weak random numbers, clear-text URLs, debug mode, world-writable files, disabled CSRF protection); also hotspots: true in .ojo.yaml")
 	cmd.Flags().StringVar(&vexFile, "vex-file", "", "path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)")
 	return cmd
 }

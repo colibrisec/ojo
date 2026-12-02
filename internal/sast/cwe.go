@@ -9,6 +9,11 @@ import "strings"
 var sastLangPrefixes = []string{"go-", "java-", "js-", "php-", "py-", "ruby-"}
 
 var categoryCWEs = map[string][]string{
+	"hotspot-weak-random":             {"CWE-338"},
+	"hotspot-cleartext-url":           {"CWE-319"},
+	"hotspot-debug-mode":              {"CWE-489", "CWE-215"},
+	"hotspot-file-permissions":        {"CWE-732"},
+	"hotspot-csrf-disabled":           {"CWE-352"},
 	"hardcoded-secret":                {"CWE-798"},
 	"command-injection":               {"CWE-78"},
 	"sql-injection":                   {"CWE-89"},

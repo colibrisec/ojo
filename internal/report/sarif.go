@@ -81,6 +81,19 @@ func cweProperties(cwes []string) map[string]any {
 	return map[string]any{"cwe": cwes}
 }
 
+// issueProperties is an issue's CWEs and its category (vulnerability, bug,
+// hotspot, code-smell).
+func issueProperties(iss model.Issue) map[string]any {
+	p := cweProperties(iss.CWEs)
+	if iss.Category != "" {
+		if p == nil {
+			p = map[string]any{}
+		}
+		p["category"] = iss.Category
+	}
+	return p
+}
+
 type sarifSuppression struct {
 	Kind          string `json:"kind"`
 	Justification string `json:"justification,omitempty"`
@@ -144,7 +157,7 @@ func (r Report) SARIFWith(w io.Writer, root string, opts SARIFOptions) error {
 			RuleID:     iss.RuleID,
 			Level:      sarifLevel(iss.Severity),
 			Message:    sarifMessage{Text: iss.Message},
-			Properties: cweProperties(iss.CWEs),
+			Properties: issueProperties(iss),
 			Locations: []sarifLocation{{PhysicalLocation: sarifPhysicalLocation{
 				ArtifactLocation: sarifArtifactLocation{URI: sarifPath(root, iss.File)},
 				Region:           region,
@@ -187,7 +200,7 @@ func (r Report) SARIFWith(w io.Writer, root string, opts SARIFOptions) error {
 			RuleID:     iss.RuleID,
 			Level:      sarifLevel(iss.Severity),
 			Message:    sarifMessage{Text: iss.Message},
-			Properties: cweProperties(iss.CWEs),
+			Properties: issueProperties(iss),
 			Locations: []sarifLocation{{PhysicalLocation: sarifPhysicalLocation{
 				ArtifactLocation: sarifArtifactLocation{URI: sarifPath(root, iss.File)},
 				Region:           region,

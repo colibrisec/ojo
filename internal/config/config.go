@@ -20,6 +20,7 @@ type Config struct {
 	Quality  Quality `yaml:"quality"`
 	License  License `yaml:"license"`
 	Offline  bool    `yaml:"offline"`
+	Hotspots bool    `yaml:"hotspots"`
 	DBDir    string  `yaml:"db-dir"`
 }
 

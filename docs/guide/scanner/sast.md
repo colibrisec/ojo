@@ -6,9 +6,28 @@ Static analysis over Go, Python, JavaScript/TypeScript, PHP, Ruby, and Java sour
 
 Off by default — enable with `--scanners sast`.
 
-## Rule categories: Vulnerability vs. Bug
+## Rule categories
 
-Every rule up through the previous round was security-shaped: a suspicious sink, a dangerous API, tainted input reaching one — SonarQube's "Vulnerability" category. This round added ojo's first "Bug"/reliability rules — `*-empty-exception-handler`, `*-empty-block`, `*-unreachable-code` — plain correctness issues with no security angle at all (a silently-swallowed exception, dead code after a `return`). They're not a separate scanner or `--scanners` value: they run as part of `sast` alongside everything else, distinguishable only by rule ID and by reading the rule tables below — ojo's `model.Issue` has no `Category`/`Type` field to filter on yet, since nothing downstream (report formats, `--fail-on`) needed that distinction before now. Add one if a consumer actually needs to filter Bug from Vulnerability findings; don't add it speculatively.
+Every finding carries a category, SonarQube's classification, in JSON output (`category`) and SARIF result properties:
+
+- **vulnerability**: a dangerous sink, API or configuration, most rules
+- **bug**: a reliability issue with no security angle (`*-empty-exception-handler`, `*-empty-block`, `*-unreachable-code`)
+- **hotspot**: security-sensitive code a person should review, off by default (see below)
+- **code-smell**: maintainability, from the [quality scanner](quality.md)
+
+## Security hotspots
+
+Hotspots are code that isn't a vulnerability on its own but needs a person to decide whether it's safe in context, as in SonarQube. They're off by default; turn them on with `--hotspots` or `hotspots: true` in `.ojo.yaml`. Each is LOW severity with category `hotspot`, and its message names the SonarQube category it corresponds to.
+
+| Rule (`<lang>-hotspot-…`) | SonarQube category | Languages | Detects |
+|---|---|---|---|
+| `weak-random` | weak-cryptography | all | Non-cryptographic random numbers: `Math.random()`, `rand()`/`mt_rand()`/`uniqid()`/`shuffle()`, `random.*`, Ruby `rand`/`Random`, `java.util.Random`, Go `math/rand` |
+| `cleartext-url` | encrypt-data | all | `http://`, `ftp://`, `telnet://` or `ws://` URLs in string literals, except localhost, `example.*`, `*.local`/`.test`/`.internal` and XML namespace URIs |
+| `debug-mode` | insecure-conf | Python, PHP, JS, Java, Ruby | Django `DEBUG = True`, Flask `run(debug=True)`, PHP `display_errors`, Symfony `Debug::enable()`, Express `errorhandler()`, Spring `@EnableWebSecurity(debug = true)`, Rails `consider_all_requests_local` |
+| `file-permissions` | permission | all | World-writable `chmod`/`mkdir`/`umask(0)`, `rwxrwxrwx` POSIX permissions, Java `setWritable(true, false)` |
+| `csrf-disabled` | csrf | Python, Java, Ruby, PHP | `@csrf_exempt`, `WTF_CSRF_ENABLED = False`, Spring `csrf().disable()`, Rails `skip_before_action :verify_authenticity_token`, Laravel `VerifyCsrfToken::$except` entries |
+
+Hotspots skip comments and test files.
 
 ## False-positive policy
 

@@ -19,6 +19,7 @@ fail-on: high
 | `fail-on` | `--fail-on` | every command |
 | `quality` | — | `ojo fs`; the quality scanner's thresholds, see [Code Quality](scanner/quality.md#rules) |
 | `license` | — | `ojo fs`; the license scanner's policy, see [License](scanner/license.md#policy) |
+| `hotspots` | `--hotspots` | `ojo fs`; also report [security hotspots](scanner/sast.md#security-hotspots) with `sast` |
 | `offline` | `--offline` | every command; scan against the local database from `ojo db update` |
 | `db-dir` | `--db-dir` | every command; where that database is |
 

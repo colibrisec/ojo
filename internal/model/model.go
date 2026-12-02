@@ -82,7 +82,20 @@ type Issue struct {
 	// private key is both CWE-798 (hardcoded credential) and CWE-321
 	// (hardcoded crypto key) -- so this is a slice rather than one field.
 	CWEs []string `json:"cwes,omitempty"`
+
+	// Category is SonarQube's classification: "vulnerability", "bug",
+	// "hotspot" (security-sensitive code a person should review) or
+	// "code-smell". Empty means vulnerability for security scanners.
+	Category string `json:"category,omitempty"`
 }
+
+// Issue categories.
+const (
+	CategoryVulnerability = "vulnerability"
+	CategoryBug           = "bug"
+	CategoryHotspot       = "hotspot"
+	CategoryCodeSmell     = "code-smell"
+)
 
 // CWEURL returns the canonical MITRE reference page for a "CWE-123" style ID.
 func CWEURL(cwe string) string {
