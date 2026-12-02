@@ -81,11 +81,11 @@ class C { ngOnInit() { const q = this.route.snapshot.queryParams.q.trim(); this.
 
 func TestServerSideXSS(t *testing.T) {
 	got := scanFindings(t, map[string]string{
-		"view.php": "<?php\necho 'Hi ' . $_GET['n'];\necho htmlspecialchars($_GET['n']);\nprint $_POST['m'];\n$q = $_GET['q'];\n?>\n<p><?= $q ?></p>\n<p><?= e($q) ?></p>\n",
+		"view.php":       "<?php\necho 'Hi ' . $_GET['n'];\necho htmlspecialchars($_GET['n']);\nprint $_POST['m'];\n$q = $_GET['q'];\n?>\n<p><?= $q ?></p>\n<p><?= e($q) ?></p>\n",
 		"show.blade.php": "<h1>{{ request('t') }}</h1>\n<div>{!! request('body') !!}</div>\n<div>{!! $post->html !!}</div>\n",
-		"web.py": "from flask import request, make_response\n@app.route('/hi')\ndef hi():\n    name = request.args.get('name').strip()\n    return f'<h1>{name}</h1>'\n@app.route('/ok')\ndef ok():\n    return render_template('x.html', n=request.args['n'])\ndef r():\n    return make_response(request.form['x'])\n",
-		"S.java": "class S { void doGet(HttpServletRequest request, HttpServletResponse response) {\n  String n = request.getParameter(\"n\").trim();\n  response.getWriter().println(\"<p>\" + n);\n  response.getWriter().println(Encode.forHtml(n));\n} }\n",
-		"c.rb": "class C\n  def show\n    name = params[:name].strip\n    @x = raw(name)\n    @y = name.html_safe\n    render plain: name\n  end\nend\n",
+		"web.py":         "from flask import request, make_response\n@app.route('/hi')\ndef hi():\n    name = request.args.get('name').strip()\n    return f'<h1>{name}</h1>'\n@app.route('/ok')\ndef ok():\n    return render_template('x.html', n=request.args['n'])\ndef r():\n    return make_response(request.form['x'])\n",
+		"S.java":         "class S { void doGet(HttpServletRequest request, HttpServletResponse response) {\n  String n = request.getParameter(\"n\").trim();\n  response.getWriter().println(\"<p>\" + n);\n  response.getWriter().println(Encode.forHtml(n));\n} }\n",
+		"c.rb":           "class C\n  def show\n    name = params[:name].strip\n    @x = raw(name)\n    @y = name.html_safe\n    render plain: name\n  end\nend\n",
 	}, "")
 	expect(t, filterRules(got, "xss"), []string{
 		"S.java:3 java-xss HIGH",
