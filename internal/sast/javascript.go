@@ -64,7 +64,8 @@ var jsRules = []jsRule{
 	{"js-weak-cipher", "MEDIUM", checkJSWeakCipher},
 	{"js-insecure-random-for-secrets", "INFO", checkJSInsecureRandom},
 	{"js-tls-verify-disabled", "HIGH", checkJSTLSVerifyDisabled},
-	{"js-dom-xss-innerhtml", "MEDIUM", checkJSDOMXSSInnerHTML},
+	{"js-dom-xss-innerhtml", "HIGH", checkJSDOMXSSInnerHTML},
+	{"js-dom-xss", "HIGH", checkJSDOMXSS},
 	{"js-react-dangerously-set-innerhtml", "MEDIUM", checkJSReactDangerouslySetInnerHTML},
 	{"js-open-redirect", "MEDIUM", checkJSOpenRedirect},
 	{"js-jwt-none-algorithm", "HIGH", checkJSJWTNoneAlgorithm},
@@ -287,18 +288,44 @@ func checkJSTLSVerifyDisabled(root *gts.Node, lang *gts.Language, src []byte, pa
 	return issues
 }
 
-var innerHTMLAssignQuery = mustTriQuery(`(assignment_expression left: (member_expression property: (property_identifier) @prop) right: (_) @val (#eq? @prop "innerHTML")) @assign`)
+var innerHTMLAssignQuery = mustTriQuery(`(assignment_expression left: (member_expression property: (property_identifier) @prop) right: (_) @val (#any-of? @prop "innerHTML" "outerHTML")) @assign`)
 
 func checkJSDOMXSSInnerHTML(root *gts.Node, lang *gts.Language, src []byte, path string) []model.Issue {
 	var issues []model.Issue
 	for _, m := range innerHTMLAssignQuery.forLang(lang).ExecuteNode(root, lang, src) {
 		caps := jsCapMap(m)
-		if caps["val"].Type(lang) == "string" {
-			continue // literal HTML, not attacker-influenced
+		if !jsTaintedArg(caps["val"], lang, src) {
+			continue
 		}
-		issues = append(issues, jsIssueAt("js-dom-xss-innerhtml", "MEDIUM", path,
-			"innerHTML assigned a non-literal value", ".innerHTML = ... with a non-literal right-hand side can lead to DOM-based XSS; prefer .textContent or a sanitizer",
+		prop := string(caps["prop"].Text(src))
+		issues = append(issues, jsIssueAt("js-dom-xss-innerhtml", "HIGH", path,
+			prop+" assigned user input", "."+prop+" is assigned a value from the URL, the referrer, a cookie or a request, which allows DOM-based XSS; use .textContent or sanitize it",
 			caps["assign"]))
+	}
+	return issues
+}
+
+var (
+	documentWriteQuery = mustTriQuery(`(call_expression function: (member_expression object: (identifier) @obj property: (property_identifier) @meth) arguments: (arguments . (_) @arg) (#eq? @obj "document") (#any-of? @meth "write" "writeln")) @call`)
+	insertHTMLQuery    = mustTriQuery(`(call_expression function: (member_expression property: (property_identifier) @meth) arguments: (arguments (_) . (_) @arg) (#eq? @meth "insertAdjacentHTML")) @call`)
+	jqueryHTMLQuery    = mustTriQuery(`(call_expression function: (member_expression object: (call_expression function: (identifier) @jq) property: (property_identifier) @meth) arguments: (arguments . (_) @arg) (#any-of? @jq "$" "jQuery") (#any-of? @meth "html" "append" "prepend" "after" "before" "replaceWith" "wrap")) @call`)
+)
+
+// checkJSDOMXSS flags user input reaching the other HTML-writing sinks:
+// document.write, insertAdjacentHTML and jQuery's HTML methods.
+func checkJSDOMXSS(root *gts.Node, lang *gts.Language, src []byte, path string) []model.Issue {
+	var issues []model.Issue
+	for _, q := range []triQuery{documentWriteQuery, insertHTMLQuery, jqueryHTMLQuery} {
+		for _, m := range q.forLang(lang).ExecuteNode(root, lang, src) {
+			caps := jsCapMap(m)
+			if !jsTaintedArg(caps["arg"], lang, src) {
+				continue
+			}
+			sink := string(caps["meth"].Text(src))
+			issues = append(issues, jsIssueAt("js-dom-xss", "HIGH", path,
+				sink+"() given user input", sink+"() writes HTML from the URL, the referrer, a cookie or a request, which allows DOM-based XSS; escape or sanitize it first",
+				caps["call"]))
+		}
 	}
 	return issues
 }
@@ -406,19 +433,38 @@ func jsIsEnvSource(n *gts.Node, _ *gts.Language, src []byte) bool {
 }
 
 // jsExprTainted reports whether n evaluates from tainted input: rooted at
-// req/request (rootedAtRequest), an env-var read, a variable already
+// req/request (rootedAtRequest), an env-var read, a browser source the
+// page's URL or referrer controls (jsIsDOMSource), a variable already
 // known-tainted in env, or built from any of those via `+` concatenation,
-// template-literal interpolation, or a call's arguments.
+// template-literal interpolation, a property or method of a tainted value,
+// or a call's arguments (unless the call is a sanitizer).
 func jsExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string]bool) bool {
 	if n == nil {
 		return false
 	}
-	if rootedAtRequest(n, lang, src) || jsIsEnvSource(n, lang, src) {
+	if rootedAtRequest(n, lang, src) || jsIsEnvSource(n, lang, src) || jsIsDOMSource(n, lang, src) {
 		return true
 	}
 	switch n.Type(lang) {
 	case "identifier":
 		return env[string(n.Text(src))]
+	case "member_expression", "subscript_expression":
+		return jsExprTainted(n.ChildByFieldName("object", lang), lang, src, env)
+	case "ternary_expression":
+		return jsExprTainted(n.ChildByFieldName("consequence", lang), lang, src, env) || jsExprTainted(n.ChildByFieldName("alternative", lang), lang, src, env)
+	case "await_expression":
+		return n.NamedChildCount() > 0 && jsExprTainted(n.NamedChild(0), lang, src, env)
+	case "new_expression":
+		args := n.ChildByFieldName("arguments", lang)
+		if args == nil {
+			return false
+		}
+		for _, a := range args.Children() {
+			if jsExprTainted(a, lang, src, env) {
+				return true
+			}
+		}
+		return false
 	case "binary_expression":
 		op := n.ChildByFieldName("operator", lang)
 		if op == nil || string(op.Text(src)) != "+" {
@@ -436,6 +482,15 @@ func jsExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string]b
 		}
 		return false
 	case "call_expression":
+		fn := n.ChildByFieldName("function", lang)
+		if fn != nil && jsSanitizerFuncs[jsCalleeName(fn, src)] {
+			return false
+		}
+		// A method called on tainted input returns it in some form:
+		// location.hash.slice(1), params.get("q").
+		if fn != nil && fn.Type(lang) == "member_expression" && jsExprTainted(fn.ChildByFieldName("object", lang), lang, src, env) {
+			return true
+		}
 		args := n.ChildByFieldName("arguments", lang)
 		if args == nil {
 			return false
@@ -454,6 +509,44 @@ func jsExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string]b
 	default:
 		return false
 	}
+}
+
+// jsSanitizerFuncs return a value that's safe whatever their input: type
+// conversions, HTML escapers and URL encoders.
+var jsSanitizerFuncs = map[string]bool{
+	"parseInt": true, "parseFloat": true, "Number": true, "Boolean": true,
+	"encodeURIComponent": true, "encodeURI": true,
+	"sanitize": true, "escape": true, "escapeHtml": true, "escapeHTML": true, "encode": true, "encodeHTML": true,
+}
+
+func jsCalleeName(fn *gts.Node, src []byte) string {
+	name := string(fn.Text(src))
+	if i := strings.LastIndexByte(name, '.'); i >= 0 {
+		name = name[i+1:]
+	}
+	return name
+}
+
+// jsDOMSources are browser values an attacker controls through a link or
+// a page they host.
+var jsDOMSources = []string{
+	"location", "document.location", "document.URL", "document.documentURI", "document.baseURI",
+	"document.referrer", "document.cookie", "window.name",
+}
+
+func jsIsDOMSource(n *gts.Node, lang *gts.Language, src []byte) bool {
+	switch n.Type(lang) {
+	case "identifier", "member_expression":
+	default:
+		return false
+	}
+	text := strings.TrimPrefix(strings.Join(strings.Fields(string(n.Text(src))), ""), "window.")
+	for _, s := range jsDOMSources {
+		if text == s || strings.HasPrefix(text, s+".") {
+			return true
+		}
+	}
+	return false
 }
 
 // jsTaintedArg reports whether arg evaluates from tainted input, tracking

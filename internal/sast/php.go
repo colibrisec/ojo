@@ -395,15 +395,63 @@ func checkPHPLFIInclude(root *gts.Node, src []byte, path string) []model.Issue {
 			}
 			arg = arg.NamedChild(0)
 		}
-		if arg.Type(phpLang) == "string" {
-			continue // literal path, not attacker-influenced
+		if phpConstantPath(arg, src) {
+			continue // built from literals and constants, not attacker-influenced
 		}
 		keyword := strings.TrimSuffix(caps["inc"].Type(phpLang), "_expression")
-		issues = append(issues, phpIssueAt("php-lfi-include", "HIGH", path,
-			"File include path built from a non-literal value", keyword+" argument is not a literal path; this can lead to local/remote file inclusion if attacker-influenced",
+		if phpTaintedArg(arg, src) {
+			issues = append(issues, phpIssueAt("php-lfi-include", "HIGH", path,
+				"File include path built from request input", keyword+" path comes from request input; this allows local/remote file inclusion",
+				caps["inc"]))
+			continue
+		}
+		issues = append(issues, phpIssueAt("php-lfi-include", "LOW", path,
+			"File include path built from a variable", keyword+" path is built from a variable; check it can't be influenced by a user",
 			caps["inc"]))
 	}
 	return issues
+}
+
+// phpPathFuncs return a path derived only from their arguments.
+var phpPathFuncs = map[string]bool{"dirname": true, "realpath": true, "basename": true}
+
+// phpConstantPath reports whether n is built only from string literals and
+// constants (__DIR__, __FILE__, APP_ROOT, self::PATH), possibly through
+// dirname()/realpath()/basename().
+func phpConstantPath(n *gts.Node, src []byte) bool {
+	if n == nil {
+		return false
+	}
+	switch n.Type(phpLang) {
+	case "string":
+		return true
+	case "encapsed_string":
+		return !hasDescendant(n, phpLang, "variable_name")
+	case "name", "qualified_name", "class_constant_access_expression":
+		return true
+	case "parenthesized_expression":
+		return n.NamedChildCount() == 1 && phpConstantPath(n.NamedChild(0), src)
+	case "binary_expression":
+		return phpConstantPath(n.ChildByFieldName("left", phpLang), src) && phpConstantPath(n.ChildByFieldName("right", phpLang), src)
+	case "function_call_expression":
+		fn := n.ChildByFieldName("function", phpLang)
+		args := n.ChildByFieldName("arguments", phpLang)
+		if fn == nil || args == nil || !phpPathFuncs[strings.ToLower(string(fn.Text(src)))] {
+			return false
+		}
+		for i := 0; i < int(args.NamedChildCount()); i++ {
+			a := args.NamedChild(i)
+			inner := a
+			if a.Type(phpLang) == "argument" && a.NamedChildCount() > 0 {
+				inner = a.NamedChild(0)
+			}
+			if !phpConstantPath(inner, src) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 var phpPregReplaceQuery = mustPHPQuery(`(function_call_expression function: (name) @fn arguments: (arguments . (argument (string (string_content) @pat))) (#eq? @fn "preg_replace")) @call`)

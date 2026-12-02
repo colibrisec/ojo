@@ -152,6 +152,7 @@ func Scan(root string) ([]model.Issue, error) {
 			root := tree.RootNode()
 			got = runEnvSplit(func() []model.Issue {
 				tsCurrentParamSeed = tsSeedsForFile(it.path, root, it.lang, src, it.spec, seeds[seedMode()])
+				tsCurrentRoot = root
 				return runTSRules(it.lang, root, src, it.path)
 			})
 		}

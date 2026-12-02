@@ -44,6 +44,7 @@ var categoryCWEs = map[string][]string{
 	"xxe":                             {"CWE-611"},
 	"yaml-unsafe-load":                {"CWE-502"},
 	"dom-xss-innerhtml":               {"CWE-79"},
+	"dom-xss":                         {"CWE-79"},
 	"react-dangerously-set-innerhtml": {"CWE-79"},
 	"mass-assignment":                 {"CWE-915"},
 	"preg-replace-eval-modifier":      {"CWE-95"},

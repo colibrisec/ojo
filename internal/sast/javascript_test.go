@@ -17,7 +17,7 @@ const jsVulnerable = "const cp = require('child_process');\n" +
 	"    db.query(`SELECT * FROM users WHERE name = '${userInput}'`);\n" +
 	"    crypto.createHash('md5');\n" +
 	"    const agent = { rejectUnauthorized: false };\n" +
-	"    document.getElementById('x').innerHTML = userInput;\n" +
+	"    document.getElementById('x').innerHTML = req.query.name;\n" +
 	"    res.redirect(req.query.url);\n" +
 	"    const opts = { algorithm: 'none' };\n" +
 	"}\n" +
