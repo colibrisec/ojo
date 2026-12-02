@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/colibrisec/ojo/internal/image"
 	"github.com/colibrisec/ojo/internal/model"
 )
 
@@ -160,5 +162,21 @@ func TestSBOMCmd_LicenseScanner(t *testing.T) {
 	}
 	if !strings.Contains(out, "license-not-allowed") || !strings.Contains(out, "glibc@2.38-1.fc39") || strings.Contains(out, "django@3.2.0 is licensed") {
 		t.Errorf("expected only glibc to be flagged, got %q", out)
+	}
+}
+
+func TestImageCmd_LicenseKeepsOtherScannersIssues(t *testing.T) {
+	old := imageScan
+	imageScan = func(ctx context.Context, ref string, opts image.Options) (image.Result, error) {
+		return image.Result{
+			Packages: []model.Package{{Name: "gpl-lib", Version: "1", Ecosystem: model.EcosystemNpm, Source: "app/package-lock.json", License: "GPL-3.0-only"}},
+			OS:       "debian 12",
+			Issues:   []model.Issue{{Scanner: "signature", RuleID: "image-unsigned", Severity: "MEDIUM", File: "x"}},
+		}, nil
+	}
+	t.Cleanup(func() { imageScan = old })
+	out, err := runImage(t, "--scanners", "license,signature", "--config", writePolicy(t, "format: table\n"), "debian:12")
+	if !errors.Is(err, ErrFindingsFound) || !strings.Contains(out, "image-unsigned") || !strings.Contains(out, "license-copyleft") {
+		t.Errorf("want both the signature and license findings, got %v: %s", err, out)
 	}
 }

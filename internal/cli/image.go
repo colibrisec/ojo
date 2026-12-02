@@ -123,7 +123,7 @@ func imageCmd() *cobra.Command {
 			}
 			issues := res.Issues
 			if runLicense {
-				issues = checkLicenses(cmd, pkgs, cfg.License, noLicenseLookup)
+				issues = append(issues, checkLicenses(cmd, pkgs, cfg.License, noLicenseLookup)...)
 			}
 			return writeFindings(cmd, fmt.Sprintf("%s (%s)", ref, osLabel), findings, issues, findingsOutput{
 				format: format, ignoreFile: ignoreFile, vexFile: vexFile, kev: kevFlag, sarifOmitSuppressed: sarifOmitSuppressed, failOn: failOnLevel,
