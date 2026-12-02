@@ -29,6 +29,7 @@ var pyRules = []pyRule{
 	{"py-hardcoded-secret", "MEDIUM", checkPyHardcodedSecret},
 	{"py-eval-exec", "HIGH", checkPyEvalExec},
 	{"py-command-injection", "HIGH", checkPyCommandInjection},
+	{"py-xss", "HIGH", checkPyXSS},
 	{"py-sql-injection", "HIGH", checkPySQLInjection},
 	{"py-weak-hash", "LOW", checkPyWeakHash},
 	{"py-weak-cipher", "MEDIUM", checkPyWeakCipher},
@@ -381,7 +382,7 @@ func pyExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string]b
 	if n == nil {
 		return false
 	}
-	if pyRootedAtRequest(n, src) || pyIsEnvSource(n, src) {
+	if pyRootedAtRequest(n, src) || pyIsEnvSource(n, src) || tsCallReturnsTaint(n, lang) {
 		return true
 	}
 	switch n.Type(pyLang) {
@@ -390,6 +391,14 @@ func pyExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string]b
 	case "binary_operator":
 		return pyExprTainted(n.ChildByFieldName("left", pyLang), lang, src, env) || pyExprTainted(n.ChildByFieldName("right", pyLang), lang, src, env)
 	case "call":
+		fn := n.ChildByFieldName("function", pyLang)
+		if fn != nil && pySanitizers[string(fn.Text(src))] {
+			return false
+		}
+		// A method of a tainted value returns it in some form: name.strip().
+		if fn != nil && fn.Type(pyLang) == "attribute" && pyExprTainted(fn.ChildByFieldName("object", pyLang), lang, src, env) {
+			return true
+		}
 		args := n.ChildByFieldName("arguments", pyLang)
 		if args == nil {
 			return false
@@ -400,6 +409,29 @@ func pyExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string]b
 			}
 		}
 		return false
+	case "attribute":
+		return pyExprTainted(n.ChildByFieldName("object", pyLang), lang, src, env)
+	case "subscript":
+		return pyExprTainted(n.ChildByFieldName("value", pyLang), lang, src, env)
+	case "string", "concatenated_string":
+		for i := 0; i < n.NamedChildCount(); i++ {
+			c := n.NamedChild(i)
+			if c.Type(pyLang) == "interpolation" || c.Type(pyLang) == "string" {
+				if pyExprTainted(c, lang, src, env) {
+					return true
+				}
+			}
+		}
+		return false
+	case "interpolation", "keyword_argument", "list", "tuple":
+		for i := 0; i < n.NamedChildCount(); i++ {
+			if pyExprTainted(n.NamedChild(i), lang, src, env) {
+				return true
+			}
+		}
+		return false
+	case "conditional_expression":
+		return n.NamedChildCount() > 0 && (pyExprTainted(n.NamedChild(0), lang, src, env) || n.NamedChildCount() > 2 && pyExprTainted(n.NamedChild(2), lang, src, env))
 	case "parenthesized_expression":
 		if n.NamedChildCount() > 0 {
 			return pyExprTainted(n.NamedChild(0), lang, src, env)
@@ -408,6 +440,12 @@ func pyExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string]b
 	default:
 		return false
 	}
+}
+
+// pySanitizers return a value that's safe whatever their input.
+var pySanitizers = map[string]bool{
+	"int": true, "float": true, "bool": true, "len": true, "escape": true, "html.escape": true,
+	"markupsafe.escape": true, "shlex.quote": true, "quote": true, "bleach.clean": true, "uuid.UUID": true,
 }
 
 // pyTaintedArg reports whether arg evaluates from tainted input, tracking
@@ -812,4 +850,44 @@ func capMap(m gts.QueryMatch) map[string]*gts.Node {
 		out[c.Name] = c.Node
 	}
 	return out
+}
+
+var (
+	pyResponseCallQuery = mustPyQuery(`(call function: [(identifier) @fn (attribute attribute: (identifier) @fn)] arguments: (argument_list . (_) @arg) (#any-of? @fn "make_response" "Response" "HttpResponse" "Markup" "mark_safe" "HTMLResponse")) @call`)
+	pyRouteReturnQuery  = mustPyQuery(`(decorated_definition (decorator) @dec definition: (function_definition body: (block) @body))`)
+)
+
+// checkPyXSS flags request input returned as an HTML response body (a
+// Flask or FastAPI route's return value, make_response, Response,
+// HttpResponse) or marked safe for a template (Markup, mark_safe).
+func checkPyXSS(root *gts.Node, src []byte, path string) []model.Issue {
+	var issues []model.Issue
+	seen := map[uint32]bool{}
+	report := func(at *gts.Node, how string) {
+		if seen[at.StartByte()] {
+			return
+		}
+		seen[at.StartByte()] = true
+		issues = append(issues, pyIssueAt("py-xss", "HIGH", path, "Request input written into the response",
+			how+" puts request input into an HTML response unescaped, which allows XSS; render it through an autoescaping template, or escape it with markupsafe.escape()", at))
+	}
+	for _, m := range pyResponseCallQuery.ExecuteNode(root, pyLang, src) {
+		caps := capMap(m)
+		if pyTaintedArg(caps["arg"], src) {
+			report(caps["call"], string(caps["fn"].Text(src))+"()")
+		}
+	}
+	for _, m := range pyRouteReturnQuery.ExecuteNode(root, pyLang, src) {
+		caps := capMap(m)
+		dec := string(caps["dec"].Text(src))
+		if !strings.Contains(dec, ".route(") && !strings.Contains(dec, ".get(") && !strings.Contains(dec, ".post(") {
+			continue
+		}
+		for _, r := range tsReturnExprs(caps["body"], pyLang, pyFuncBoundary) {
+			if r.Type(pyLang) != "call" && pyTaintedArg(r, src) {
+				report(r, "the route's return value")
+			}
+		}
+	}
+	return issues
 }
