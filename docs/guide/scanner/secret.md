@@ -9,7 +9,7 @@ Off by default — enable with `--scanners secret` (or combine: `--scanners vuln
 Each rule has:
 
 - a **regex** the line must match
-- optional **keywords** — if set, the line must contain one (case-insensitive) outside the matched value, keeping cheap generic rules fast and lower-noise. A keyword inside the value doesn't count: a base64 hash in a lockfile contains `aws` now and then, and a JSON key such as `"completion_tokens"` isn't a token
+- optional **keywords** — if set, the line must contain one (case-insensitive) outside the matched value, keeping cheap generic rules fast and lower-noise. A keyword inside the value doesn't count: a base64 hash in a lockfile contains `aws` now and then, and a JSON key named completion_tokens isn't a credential
 - an optional **minimum Shannon entropy** the matched text must clear, to filter out low-entropy false positives like `password = "changeme"`
 - an optional **scope**: `all` runs the rule on source files too; the default, `config`, runs it on configuration files only
 
