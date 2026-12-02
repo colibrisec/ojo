@@ -80,3 +80,13 @@ func tsArgAt(args *gts.Node, lang *gts.Language, i int) *gts.Node {
 	}
 	return a
 }
+
+// tsCurrentReturnSites holds the spans of the calls in the file being
+// scanned whose callee returns tainted data (program.go).
+var tsCurrentReturnSites map[[2]uint32]bool
+
+// tsCallReturnsTaint reports whether n is a call to a function that returns
+// tainted data.
+func tsCallReturnsTaint(n *gts.Node, lang *gts.Language) bool {
+	return len(tsCurrentReturnSites) > 0 && tsCallTypes[n.Type(lang)] && tsCurrentReturnSites[[2]uint32{n.StartByte(), n.EndByte()}]
+}

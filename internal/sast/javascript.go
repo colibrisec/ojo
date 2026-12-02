@@ -66,6 +66,8 @@ var jsRules = []jsRule{
 	{"js-tls-verify-disabled", "HIGH", checkJSTLSVerifyDisabled},
 	{"js-dom-xss-innerhtml", "HIGH", checkJSDOMXSSInnerHTML},
 	{"js-dom-xss", "HIGH", checkJSDOMXSS},
+	{"js-reflected-xss", "HIGH", checkJSReflectedXSS},
+	{"js-angular-bypass-sanitizer", "MEDIUM", checkJSAngularBypass},
 	{"js-react-dangerously-set-innerhtml", "MEDIUM", checkJSReactDangerouslySetInnerHTML},
 	{"js-open-redirect", "MEDIUM", checkJSOpenRedirect},
 	{"js-jwt-none-algorithm", "HIGH", checkJSJWTNoneAlgorithm},
@@ -306,26 +308,117 @@ func checkJSDOMXSSInnerHTML(root *gts.Node, lang *gts.Language, src []byte, path
 }
 
 var (
-	documentWriteQuery = mustTriQuery(`(call_expression function: (member_expression object: (identifier) @obj property: (property_identifier) @meth) arguments: (arguments . (_) @arg) (#eq? @obj "document") (#any-of? @meth "write" "writeln")) @call`)
-	insertHTMLQuery    = mustTriQuery(`(call_expression function: (member_expression property: (property_identifier) @meth) arguments: (arguments (_) . (_) @arg) (#eq? @meth "insertAdjacentHTML")) @call`)
-	jqueryHTMLQuery    = mustTriQuery(`(call_expression function: (member_expression object: (call_expression function: (identifier) @jq) property: (property_identifier) @meth) arguments: (arguments . (_) @arg) (#any-of? @jq "$" "jQuery") (#any-of? @meth "html" "append" "prepend" "after" "before" "replaceWith" "wrap")) @call`)
+	documentWriteQuery  = mustTriQuery(`(call_expression function: (member_expression object: (identifier) @obj property: (property_identifier) @meth) arguments: (arguments . (_) @arg) (#eq? @obj "document") (#any-of? @meth "write" "writeln")) @call`)
+	insertHTMLQuery     = mustTriQuery(`(call_expression function: (member_expression property: (property_identifier) @meth) arguments: (arguments (_) . (_) @arg) (#eq? @meth "insertAdjacentHTML")) @call`)
+	jqueryHTMLQuery     = mustTriQuery(`(call_expression function: (member_expression object: (call_expression function: (identifier) @jq) property: (property_identifier) @meth) arguments: (arguments . (_) @arg) (#any-of? @jq "$" "jQuery") (#any-of? @meth "html" "append" "prepend" "after" "before" "replaceWith" "wrap")) @call`)
+	jquerySelectorQuery = mustTriQuery(`(call_expression function: (identifier) @meth arguments: (arguments . (_) @arg) (#any-of? @meth "$" "jQuery")) @call`)
+
+	// Sinks that load a URL: a javascript: URL runs script.
+	urlPropAssignQuery  = mustTriQuery(`(assignment_expression left: (member_expression property: (property_identifier) @meth) right: (_) @arg (#any-of? @meth "href" "src" "action" "formAction" "location")) @call`)
+	locationAssignQuery = mustTriQuery(`(assignment_expression left: (identifier) @meth right: (_) @arg (#eq? @meth "location")) @call`)
+	locationCallQuery   = mustTriQuery(`(call_expression function: (member_expression object: (_) @obj property: (property_identifier) @meth) arguments: (arguments . (_) @arg) (#any-of? @meth "assign" "replace")) @call`)
+	windowOpenQuery     = mustTriQuery(`(call_expression function: [(identifier) @meth (member_expression object: (identifier) @obj property: (property_identifier) @meth)] arguments: (arguments . (_) @arg) (#eq? @meth "open")) @call`)
+	setAttrQuery        = mustTriQuery(`(call_expression function: (member_expression property: (property_identifier) @meth) arguments: (arguments . (string) @attr . (_) @arg) (#any-of? @meth "setAttribute" "attr")) @call`)
 )
+
+// jsURLAttrs are attributes whose value is loaded or run as a URL or script.
+func jsURLAttr(name string) bool {
+	name = strings.ToLower(name)
+	switch name {
+	case "href", "src", "action", "formaction", "srcdoc", "data", "xlink:href":
+		return true
+	}
+	return strings.HasPrefix(name, "on")
+}
+
+// jsFixedURLPrefix reports whether a URL expression starts with a literal
+// (a path, or a scheme other than javascript:), so it can't become a
+// javascript: URL.
+func jsFixedURLPrefix(n *gts.Node, lang *gts.Language, src []byte) bool {
+	for n != nil {
+		switch n.Type(lang) {
+		case "binary_expression":
+			n = n.ChildByFieldName("left", lang)
+			continue
+		case "parenthesized_expression":
+			n = n.NamedChild(0)
+			continue
+		case "string", "template_string":
+			text := strings.Trim(string(n.Text(src)), "'\"`")
+			if i := strings.Index(text, "${"); i >= 0 {
+				text = text[:i]
+			}
+			text = strings.ToLower(strings.TrimSpace(text))
+			return text != "" && !strings.HasPrefix(text, "javascript")
+		}
+		return false
+	}
+	return false
+}
 
 // checkJSDOMXSS flags user input reaching the other HTML-writing sinks:
 // document.write, insertAdjacentHTML and jQuery's HTML methods.
 func checkJSDOMXSS(root *gts.Node, lang *gts.Language, src []byte, path string) []model.Issue {
 	var issues []model.Issue
-	for _, q := range []triQuery{documentWriteQuery, insertHTMLQuery, jqueryHTMLQuery} {
+	for _, q := range []triQuery{documentWriteQuery, insertHTMLQuery, jqueryHTMLQuery, jquerySelectorQuery} {
 		for _, m := range q.forLang(lang).ExecuteNode(root, lang, src) {
 			caps := jsCapMap(m)
 			if !jsTaintedArg(caps["arg"], lang, src) {
 				continue
 			}
 			sink := string(caps["meth"].Text(src))
-			issues = append(issues, jsIssueAt("js-dom-xss", "HIGH", path,
-				sink+"() given user input", sink+"() writes HTML from the URL, the referrer, a cookie or a request, which allows DOM-based XSS; escape or sanitize it first",
+			msg := sink + "() writes HTML from the URL, the referrer, a cookie, a message or a request, which allows DOM-based XSS; escape or sanitize it first"
+			if q == jquerySelectorQuery {
+				msg = sink + "() is given user input, which jQuery parses as HTML when it looks like markup; select with a fixed selector and filter instead"
+			}
+			issues = append(issues, jsIssueAt("js-dom-xss", "HIGH", path, sink+"() given user input", msg, caps["call"]))
+		}
+	}
+	for _, q := range []triQuery{urlPropAssignQuery, locationAssignQuery, locationCallQuery, windowOpenQuery, setAttrQuery} {
+		for _, m := range q.forLang(lang).ExecuteNode(root, lang, src) {
+			caps := jsCapMap(m)
+			sink := string(caps["meth"].Text(src))
+			if obj := caps["obj"]; q == locationCallQuery && (obj == nil || !strings.HasSuffix(string(obj.Text(src)), "location")) {
+				continue
+			}
+			if obj := caps["obj"]; q == windowOpenQuery && obj != nil && string(obj.Text(src)) != "window" {
+				continue
+			}
+			if attr := caps["attr"]; attr != nil {
+				name := strings.Trim(string(attr.Text(src)), "'\"`")
+				if !jsURLAttr(name) {
+					continue
+				}
+				sink += "(" + name + ")"
+			}
+			if jsFixedURLPrefix(caps["arg"], lang, src) || !jsTaintedArg(caps["arg"], lang, src) {
+				continue
+			}
+			issues = append(issues, jsIssueAt("js-dom-xss", "HIGH", path, sink+" set from user input",
+				sink+" is set from the URL, the referrer, a cookie, a message or a request; a javascript: URL runs script (and any URL redirects the user). Allow only http(s) URLs, or prefix a fixed path",
 				caps["call"]))
 		}
+	}
+	return issues
+}
+
+var (
+	resSendQuery = mustTriQuery(`(call_expression function: (member_expression object: (_) @obj property: (property_identifier) @meth) arguments: (arguments . (_) @arg) (#any-of? @meth "send" "write" "end")) @call`)
+	resRootRe    = regexp.MustCompile(`^(res|response|reply|ctx)\b`)
+)
+
+// checkJSReflectedXSS flags request data written back in a Node HTTP
+// response body (Express res.send/write/end), where the browser renders it.
+func checkJSReflectedXSS(root *gts.Node, lang *gts.Language, src []byte, path string) []model.Issue {
+	var issues []model.Issue
+	for _, m := range resSendQuery.forLang(lang).ExecuteNode(root, lang, src) {
+		caps := jsCapMap(m)
+		if !resRootRe.MatchString(string(caps["obj"].Text(src))) || !jsTaintedArg(caps["arg"], lang, src) {
+			continue
+		}
+		issues = append(issues, jsIssueAt("js-reflected-xss", "HIGH", path, "Request data written into the response",
+			string(caps["obj"].Text(src))+"."+string(caps["meth"].Text(src))+"() sends request data back as the response body, which the browser renders as HTML; escape it, or send JSON with res.json()",
+			caps["call"]))
 	}
 	return issues
 }
@@ -442,7 +535,7 @@ func jsExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string]b
 	if n == nil {
 		return false
 	}
-	if rootedAtRequest(n, lang, src) || jsIsEnvSource(n, lang, src) || jsIsDOMSource(n, lang, src) {
+	if rootedAtRequest(n, lang, src) || jsIsEnvSource(n, lang, src) || jsIsDOMSource(n, lang, src) || tsCallReturnsTaint(n, lang) {
 		return true
 	}
 	switch n.Type(lang) {
@@ -527,6 +620,12 @@ func jsCalleeName(fn *gts.Node, src []byte) string {
 	return name
 }
 
+// jsRouteSources are Angular's views of the current URL.
+var jsRouteSources = []string{
+	".snapshot.queryParams", ".snapshot.params", ".snapshot.fragment", ".snapshot.queryParamMap", ".snapshot.paramMap",
+	".snapshot.url",
+}
+
 // jsDOMSources are browser values an attacker controls through a link or
 // a page they host.
 var jsDOMSources = []string{
@@ -534,13 +633,48 @@ var jsDOMSources = []string{
 	"document.referrer", "document.cookie", "window.name",
 }
 
+// jsIsMessageData matches e.data, where e is the parameter of a "message"
+// event listener: anything that can open or frame the page can post it.
+func jsIsMessageData(n *gts.Node, lang *gts.Language, src []byte) bool {
+	if n.Type(lang) != "member_expression" {
+		return false
+	}
+	prop := n.ChildByFieldName("property", lang)
+	obj := n.ChildByFieldName("object", lang)
+	if prop == nil || obj == nil || obj.Type(lang) != "identifier" || string(prop.Text(src)) != "data" {
+		return false
+	}
+	fn, parent := tsEnclosingFunc(n, lang, jsFuncBoundary)
+	if fn == nil || parent == nil {
+		return false
+	}
+	param := fn.ChildByFieldName("parameter", lang)
+	if params := fn.ChildByFieldName("parameters", lang); param == nil && params != nil && params.NamedChildCount() > 0 {
+		param = params.NamedChild(0)
+	}
+	if param == nil || string(param.Text(src)) != string(obj.Text(src)) {
+		return false
+	}
+	text := strings.Join(strings.Fields(string(parent.Text(src))), "")
+	return strings.Contains(text, "addEventListener('message'") || strings.Contains(text, `addEventListener("message"`) ||
+		strings.Contains(text, ".onmessage=") || strings.HasPrefix(text, "onmessage=")
+}
+
 func jsIsDOMSource(n *gts.Node, lang *gts.Language, src []byte) bool {
+	if jsIsMessageData(n, lang, src) {
+		return true
+	}
 	switch n.Type(lang) {
 	case "identifier", "member_expression":
 	default:
 		return false
 	}
 	text := strings.TrimPrefix(strings.Join(strings.Fields(string(n.Text(src))), ""), "window.")
+	for _, s := range jsRouteSources {
+		if strings.Contains(text, s) {
+			return true
+		}
+	}
 	for _, s := range jsDOMSources {
 		if text == s || strings.HasPrefix(text, s+".") {
 			return true
@@ -929,4 +1063,31 @@ func jsCapMap(m gts.QueryMatch) map[string]*gts.Node {
 		out[c.Name] = c.Node
 	}
 	return out
+}
+
+var angularBypassQuery = mustTriQuery(`(call_expression function: (member_expression property: (property_identifier) @meth) arguments: (arguments . (_) @arg) (#match? @meth "^bypassSecurityTrust(Html|Script|Style|Url|ResourceUrl)$")) @call`)
+
+// checkJSAngularBypass flags Angular's sanitizer bypasses on a value that
+// isn't a literal: HIGH when it comes from the URL or a request, MEDIUM
+// otherwise (stored data rendered as trusted HTML is stored XSS).
+func checkJSAngularBypass(root *gts.Node, lang *gts.Language, src []byte, path string) []model.Issue {
+	var issues []model.Issue
+	for _, m := range angularBypassQuery.forLang(lang).ExecuteNode(root, lang, src) {
+		caps := jsCapMap(m)
+		arg := caps["arg"]
+		if arg.Type(lang) == "string" || (arg.Type(lang) == "template_string" && !strings.Contains(string(arg.Text(src)), "${")) {
+			continue
+		}
+		meth := string(caps["meth"].Text(src))
+		if jsTaintedArg(arg, lang, src) {
+			issues = append(issues, jsIssueAt("js-dom-xss", "HIGH", path, meth+"() given user input",
+				meth+"() marks a value from the URL or a request as trusted, so Angular renders it without sanitizing, which allows XSS; let Angular sanitize it instead",
+				caps["call"]))
+			continue
+		}
+		issues = append(issues, jsIssueAt("js-angular-bypass-sanitizer", "MEDIUM", path, meth+"() on a dynamic value",
+			meth+"() turns off Angular's sanitizing for a value that isn't a literal; if any part of it is user-supplied (including data from the server), this is XSS",
+			caps["call"]))
+	}
+	return issues
 }

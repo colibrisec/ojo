@@ -111,11 +111,19 @@ func Scan(root string) ([]model.Issue, error) {
 
 	params := map[fnKey][]string{}
 	edges := goEdges(goSums, params, mods)
+	targets := map[callSite]fnKey{}
+	var defs []tsFnDef
 	for spec, sums := range tsSums {
-		edges = append(edges, tsEdges(sums, spec, params)...)
+		edges = append(edges, tsEdges(sums, spec, params, targets, &defs)...)
 	}
 	goSums, tsSums = nil, nil
-	seeds := programSeeds(params, edges)
+	returns := returnFixpoint(defs, targets)
+	seeds := programSeeds(params, edges, returns)
+	sitesByPath := map[string][]callSite{}
+	for site := range targets {
+		sitesByPath[site.path] = append(sitesByPath[site.path], site)
+	}
+	defer func() { tsCurrentReturnSites = nil }()
 	seedMode := func() int {
 		if envTaintSources {
 			return 1
@@ -152,6 +160,12 @@ func Scan(root string) ([]model.Issue, error) {
 			root := tree.RootNode()
 			got = runEnvSplit(func() []model.Issue {
 				tsCurrentParamSeed = tsSeedsForFile(it.path, root, it.lang, src, it.spec, seeds[seedMode()])
+				tsCurrentReturnSites = map[[2]uint32]bool{}
+				for _, site := range sitesByPath[it.path] {
+					if returns.site(seedMode(), site) {
+						tsCurrentReturnSites[site.span] = true
+					}
+				}
 				tsCurrentRoot = root
 				return runTSRules(it.lang, root, src, it.path)
 			})

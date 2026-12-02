@@ -38,6 +38,10 @@ var testExemptRules = map[string]bool{
 	"open-redirect":     true,
 	"ssti":              true,
 	"unsafe-reflection": true,
+	"xss":               true,
+	"dom-xss":           true,
+	"dom-xss-innerhtml": true,
+	"reflected-xss":     true,
 }
 
 func ruleKind(ruleID string) string {

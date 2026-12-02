@@ -134,6 +134,16 @@ func tsTaintEnvWithSeed(
 		tsWalkWithinScope(body, lang, boundary, func(n *gts.Node) {
 			name, rhs, ok := assignInfo(n, lang, src)
 			if !ok {
+				if name, rhs := tsAugmented(n, lang, src); rhs != nil && exprTainted(rhs, lang, src, env) {
+					env[name] = true
+					return
+				}
+				names, prhs := tsDestructure(n, lang, src)
+				if prhs != nil && exprTainted(prhs, lang, src, env) {
+					for _, nm := range names {
+						env[nm] = true
+					}
+				}
 				return
 			}
 			if exprTainted(rhs, lang, src, env) {
@@ -160,4 +170,108 @@ func bodySeed(body *gts.Node) map[string]bool {
 		return nil
 	}
 	return tsCurrentParamSeed[body.StartByte()]
+}
+
+// tsPatternTypes are destructuring targets: JS object and array patterns,
+// Python tuple and list targets, PHP list() and [...] targets.
+var tsPatternTypes = map[string]bool{
+	"object_pattern": true, "array_pattern": true, "pattern_list": true, "tuple_pattern": true,
+	"list_pattern": true, "list_literal": true, "array_creation_expression": true,
+}
+
+// tsDestructure returns the names a destructuring assignment binds and its
+// right-hand side: const { q } = req.query, a, b = request.args, [$a] = $_GET.
+func tsDestructure(n *gts.Node, lang *gts.Language, src []byte) ([]string, *gts.Node) {
+	var target, rhs *gts.Node
+	switch n.Type(lang) {
+	case "variable_declarator":
+		target, rhs = n.ChildByFieldName("name", lang), n.ChildByFieldName("value", lang)
+	case "assignment_expression", "assignment":
+		target, rhs = n.ChildByFieldName("left", lang), n.ChildByFieldName("right", lang)
+	}
+	if target == nil || rhs == nil || !tsPatternTypes[target.Type(lang)] {
+		return nil, nil
+	}
+	var names []string
+	var walk func(*gts.Node)
+	walk = func(c *gts.Node) {
+		switch c.Type(lang) {
+		case "identifier", "shorthand_property_identifier_pattern", "variable_name":
+			names = append(names, string(c.Text(src)))
+			return
+		case "pair_pattern":
+			if v := c.ChildByFieldName("value", lang); v != nil {
+				walk(v)
+			}
+			return
+		case "assignment_pattern", "object_assignment_pattern":
+			if l := c.ChildByFieldName("left", lang); l != nil {
+				walk(l)
+			}
+			return
+		}
+		for _, ch := range c.Children() {
+			walk(ch)
+		}
+	}
+	walk(target)
+	return names, rhs
+}
+
+// tsEnclosingFunc returns the innermost function node around n (a boundary
+// type) and the node that holds it: the call it's passed to, or the
+// assignment it's the value of. It walks down from the file's root, since
+// a captured node's parent links can stop short.
+func tsEnclosingFunc(n *gts.Node, lang *gts.Language, boundary map[string]bool) (fn, holder *gts.Node) {
+	if tsCurrentRoot == nil {
+		return nil, nil
+	}
+	start, end := n.StartByte(), n.EndByte()
+	var path []*gts.Node
+	for node := tsCurrentRoot; node != nil; {
+		path = append(path, node)
+		var next *gts.Node
+		for i := 0; i < node.ChildCount(); i++ {
+			c := node.Child(i)
+			if c != nil && c.StartByte() <= start && end <= c.EndByte() && (c.StartByte() != start || c.EndByte() != end) {
+				next = c
+				break
+			}
+		}
+		node = next
+	}
+	for i := len(path) - 1; i >= 0; i-- {
+		if boundary[path[i].Type(lang)] {
+			for j := i - 1; j >= 0; j-- {
+				switch path[j].Type(lang) {
+				case "call_expression", "assignment_expression", "variable_declarator":
+					return path[i], path[j]
+				case "arguments", "parenthesized_expression":
+					continue
+				}
+				return path[i], nil
+			}
+			return path[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// tsAugmented returns the variable and right-hand side of a compound
+// assignment ($html .= $x, s += x): tainted input appended taints it.
+func tsAugmented(n *gts.Node, lang *gts.Language, src []byte) (string, *gts.Node) {
+	switch n.Type(lang) {
+	case "augmented_assignment_expression", "augmented_assignment", "operator_assignment":
+	default:
+		return "", nil
+	}
+	left, right := n.ChildByFieldName("left", lang), n.ChildByFieldName("right", lang)
+	if left == nil || right == nil {
+		return "", nil
+	}
+	switch left.Type(lang) {
+	case "identifier", "variable_name":
+		return string(left.Text(src)), right
+	}
+	return "", nil
 }

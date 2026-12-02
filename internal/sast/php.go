@@ -1,6 +1,7 @@
 package sast
 
 import (
+	"regexp"
 	"strings"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -36,6 +37,7 @@ var phpRules = []phpRule{
 	{"php-insecure-random-for-secrets", "INFO", checkPHPInsecureRandom},
 	{"php-tls-verify-disabled", "HIGH", checkPHPTLSVerifyDisabled},
 	{"php-lfi-include", "HIGH", checkPHPLFIInclude},
+	{"php-xss", "HIGH", checkPHPXSS},
 	{"php-preg-replace-eval-modifier", "HIGH", checkPHPPregReplaceEvalModifier},
 	{"php-open-redirect", "MEDIUM", checkPHPOpenRedirect},
 	{"php-jwt-none-algorithm", "HIGH", checkPHPJWTNoneAlgorithm},
@@ -139,7 +141,7 @@ func phpExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string]
 	if n == nil {
 		return false
 	}
-	if phpRootedAtSuperglobal(n, src) || phpIsEnvSource(n, src) {
+	if phpRootedAtSuperglobal(n, src) || phpIsEnvSource(n, src) || tsCallReturnsTaint(n, lang) {
 		return true
 	}
 	switch n.Type(phpLang) {
@@ -147,7 +149,28 @@ func phpExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string]
 		return env[string(n.Text(src))]
 	case "binary_expression":
 		return phpExprTainted(n.ChildByFieldName("left", phpLang), lang, src, env) || phpExprTainted(n.ChildByFieldName("right", phpLang), lang, src, env)
+	case "encapsed_string", "heredoc", "heredoc_body":
+		for i := 0; i < n.NamedChildCount(); i++ {
+			if phpExprTainted(n.NamedChild(i), lang, src, env) {
+				return true
+			}
+		}
+		return false
+	case "parenthesized_expression", "argument":
+		return n.NamedChildCount() > 0 && phpExprTainted(n.NamedChild(0), lang, src, env)
+	case "subscript_expression", "member_access_expression", "nullsafe_member_access_expression":
+		return n.NamedChildCount() > 0 && phpExprTainted(n.NamedChild(0), lang, src, env)
+	case "conditional_expression":
+		for i := 1; i < n.NamedChildCount(); i++ {
+			if phpExprTainted(n.NamedChild(i), lang, src, env) {
+				return true
+			}
+		}
+		return false
 	case "function_call_expression":
+		if fn := n.ChildByFieldName("function", phpLang); fn != nil && phpEscapers[strings.ToLower(string(fn.Text(src)))] {
+			return false
+		}
 		args := n.ChildByFieldName("arguments", phpLang)
 		if args == nil {
 			return false
@@ -808,4 +831,99 @@ func phpCapMap(m gts.QueryMatch) map[string]*gts.Node {
 		out[c.Name] = c.Node
 	}
 	return out
+}
+
+// phpEscapers return a value that's safe to write into HTML.
+var phpEscapers = map[string]bool{
+	"htmlspecialchars": true, "htmlentities": true, "e": true, "esc_html": true, "esc_attr": true,
+	"esc_url": true, "esc_js": true, "esc_textarea": true, "wp_kses": true, "wp_kses_post": true,
+	"strip_tags": true, "intval": true, "floatval": true, "urlencode": true, "rawurlencode": true,
+	"number_format": true, "count": true, "strlen": true,
+}
+
+var (
+	phpEchoQuery   = mustPHPQuery(`(echo_statement) @stmt`)
+	phpPrintQuery  = mustPHPQuery(`(print_intrinsic (_) @arg) @stmt`)
+	phpPrintfQuery = mustPHPQuery(`(function_call_expression function: (name) @fn arguments: (arguments) @args (#any-of? @fn "printf" "vprintf")) @stmt`)
+	phpShortEcho   = mustPHPQuery(`(expression_statement) @stmt`)
+	bladeRawRe     = regexp.MustCompile(`\{!!\s*(.+?)\s*!!\}`)
+	bladeSourceRe  = regexp.MustCompile(`\$_(GET|POST|REQUEST|COOKIE|SERVER)\b|\brequest\(|\$request->|Request::|Input::|\bold\(`)
+)
+
+// checkPHPXSS flags request input written into the page unescaped: echo,
+// print, printf, <?= ?>, and Blade's raw {!! !!} output.
+func checkPHPXSS(root *gts.Node, src []byte, path string) []model.Issue {
+	var issues []model.Issue
+	report := func(at *gts.Node, how string) {
+		issues = append(issues, phpIssueAt("php-xss", "HIGH", path, "Request input written into the page",
+			how+" writes request input into the HTML response unescaped, which allows XSS; wrap it in htmlspecialchars() (or e() in Laravel)", at))
+	}
+	tainted := func(n *gts.Node) bool {
+		if n.Type(phpLang) == "sequence_expression" {
+			for i := 0; i < n.NamedChildCount(); i++ {
+				if phpTaintedArg(n.NamedChild(i), src) {
+					return true
+				}
+			}
+			return false
+		}
+		return phpTaintedArg(n, src)
+	}
+	for _, m := range phpEchoQuery.ExecuteNode(root, phpLang, src) {
+		stmt := phpCapMap(m)["stmt"]
+		for i := 0; i < stmt.NamedChildCount(); i++ {
+			if tainted(stmt.NamedChild(i)) {
+				report(stmt, "echo")
+				break
+			}
+		}
+	}
+	for _, m := range phpPrintQuery.ExecuteNode(root, phpLang, src) {
+		if caps := phpCapMap(m); tainted(caps["arg"]) {
+			report(caps["stmt"], "print")
+		}
+	}
+	for _, m := range phpPrintfQuery.ExecuteNode(root, phpLang, src) {
+		caps := phpCapMap(m)
+		args := caps["args"]
+		for i := 1; i < args.NamedChildCount(); i++ {
+			if a := tsArgAt(args, phpLang, i); a != nil && tainted(a) {
+				report(caps["stmt"], string(caps["fn"].Text(src)))
+				break
+			}
+		}
+	}
+	for _, m := range phpShortEcho.ExecuteNode(root, phpLang, src) {
+		stmt := phpCapMap(m)["stmt"]
+		prev := stmt.PrevSibling()
+		if prev == nil || !strings.HasSuffix(strings.TrimSpace(string(prev.Text(src))), "<?=") {
+			continue
+		}
+		if stmt.NamedChildCount() > 0 && tainted(stmt.NamedChild(0)) {
+			report(stmt, "<?= ?>")
+		}
+	}
+	if strings.HasSuffix(path, ".blade.php") {
+		for _, loc := range bladeRawRe.FindAllSubmatchIndex(src, -1) {
+			expr := src[loc[2]:loc[3]]
+			if !bladeSourceRe.Match(expr) || phpBladeEscaped(string(expr)) {
+				continue
+			}
+			line := 1 + strings.Count(string(src[:loc[0]]), "\n")
+			issues = append(issues, model.Issue{Scanner: "sast", RuleID: "php-xss", Severity: "HIGH", File: path, Line: line,
+				Title:   "Request input written into the page",
+				Message: "{!! " + string(expr) + " !!} writes request input unescaped, which allows XSS; use {{ }} instead",
+				CWEs:    cweFor("php-xss")})
+		}
+	}
+	return issues
+}
+
+func phpBladeEscaped(expr string) bool {
+	for _, f := range []string{"e(", "htmlspecialchars(", "strip_tags(", "clean(", "Purifier::"} {
+		if strings.HasPrefix(strings.TrimSpace(expr), f) {
+			return true
+		}
+	}
+	return false
 }
