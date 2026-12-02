@@ -24,6 +24,7 @@ func sbomCmd() *cobra.Command {
 	var sarifOmitSuppressed bool
 	var noLicenseLookup bool
 	var off offlineOpts
+	var rev reviewOpts
 	var scanners string
 	var failOn string
 
@@ -87,6 +88,7 @@ func sbomCmd() *cobra.Command {
 			}
 			return writeFindings(cmd, fmt.Sprintf("%s (%s)", path, res.Format), findings, issues, findingsOutput{
 				format: format, ignoreFile: ignoreFile, vexFile: vexFile, kev: kevFlag, sarifOmitSuppressed: sarifOmitSuppressed, failOn: failOnLevel, offline: off.offline,
+				failOnSet: cmd.Flags().Changed("fail-on") || cfg.FailOn != "", cfg: cfg, rev: &rev,
 			})
 		},
 	}
@@ -96,6 +98,7 @@ func sbomCmd() *cobra.Command {
 	cmd.Flags().StringVar(&failOn, "fail-on", "any", failOnUsage)
 	cmd.Flags().BoolVar(&noLicenseLookup, "no-license-lookup", false, noLicenseLookupUsage)
 	off.register(cmd)
+	rev.register(cmd)
 	cmd.Flags().StringVar(&configPath, "config", "", "path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)")
 	cmd.Flags().StringVar(&ignoreFile, "ignore-file", "", "path to a .ojoignore file (default: .ojoignore in the current directory, if present)")
 	cmd.Flags().StringVar(&cyclonedxVersion, "cyclonedx-version", "", "CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)")

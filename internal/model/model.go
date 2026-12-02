@@ -60,6 +60,20 @@ type Vulnerability struct {
 	// Annotation only -- doesn't affect the scan's exit code.
 	KEV          bool   `json:"kev,omitempty"`
 	KEVDateAdded string `json:"kevDateAdded,omitempty"`
+
+	// Fingerprint identifies this vulnerability in this package across
+	// scans, for reviews and baselines; Review is set when it was reviewed
+	// and stays reported (status acknowledged).
+	Fingerprint string  `json:"fingerprint,omitempty"`
+	Review      *Review `json:"review,omitempty"`
+}
+
+// Review is a person's decision about a finding, from .ojo/reviews.yaml.
+type Review struct {
+	Status   string `json:"status" yaml:"status"`
+	Reviewer string `json:"reviewer,omitempty" yaml:"reviewer,omitempty"`
+	Date     string `json:"date,omitempty" yaml:"date,omitempty"`
+	Comment  string `json:"comment,omitempty" yaml:"comment,omitempty"`
 }
 
 type Finding struct {
@@ -87,6 +101,11 @@ type Issue struct {
 	// "hotspot" (security-sensitive code a person should review) or
 	// "code-smell". Empty means vulnerability for security scanners.
 	Category string `json:"category,omitempty"`
+
+	// Fingerprint identifies the finding across scans even as code moves;
+	// Review is set when it was reviewed and stays reported.
+	Fingerprint string  `json:"fingerprint,omitempty"`
+	Review      *Review `json:"review,omitempty"`
 }
 
 // Issue categories.

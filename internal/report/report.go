@@ -13,6 +13,7 @@ import (
 	"github.com/colibrisec/ojo/internal/license"
 	"github.com/colibrisec/ojo/internal/model"
 	"github.com/colibrisec/ojo/internal/purl"
+	"github.com/colibrisec/ojo/internal/review"
 )
 
 const titleWrapWidth = 60
@@ -144,6 +145,9 @@ type Report struct {
 	// format just omits suppressed results, so they're excluded from JSON.
 	SuppressedFindings []ignore.SuppressedFinding `json:"-"`
 	SuppressedIssues   []ignore.SuppressedIssue   `json:"-"`
+
+	// Gate is the quality gate's result, when one is configured.
+	Gate *review.Result `json:"gate,omitempty"`
 }
 
 func (r Report) JSON(w io.Writer) error {

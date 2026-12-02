@@ -13,6 +13,7 @@ import (
 	"github.com/colibrisec/ojo/internal/image"
 	"github.com/colibrisec/ojo/internal/model"
 	"github.com/colibrisec/ojo/internal/report"
+	"github.com/colibrisec/ojo/internal/review"
 	"github.com/colibrisec/ojo/internal/secret"
 	"github.com/colibrisec/ojo/internal/vex"
 )
@@ -32,6 +33,7 @@ func imageCmd() *cobra.Command {
 	var sigKey, certIdentity, certIdentityRe, certIssuer, certIssuerRe string
 	var failOn string
 	var off offlineOpts
+	var rev reviewOpts
 
 	cmd := &cobra.Command{
 		Use:   "image [ref]",
@@ -132,6 +134,7 @@ func imageCmd() *cobra.Command {
 			}
 			return writeFindings(cmd, fmt.Sprintf("%s (%s)", ref, osLabel), findings, issues, findingsOutput{
 				format: format, ignoreFile: ignoreFile, vexFile: vexFile, kev: kevFlag, sarifOmitSuppressed: sarifOmitSuppressed, failOn: failOnLevel, offline: off.offline,
+				failOnSet: cmd.Flags().Changed("fail-on") || cfg.FailOn != "", cfg: cfg, rev: &rev,
 			})
 		},
 	}
@@ -153,6 +156,7 @@ func imageCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&sarifOmitSuppressed, "sarif-omit-suppressed", false, "omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions")
 	cmd.Flags().BoolVar(&noLicenseLookup, "no-license-lookup", false, noLicenseLookupUsage)
 	off.register(cmd)
+	rev.register(cmd)
 	cmd.Flags().StringVar(&vexFile, "vex-file", "", "path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)")
 	return cmd
 }
@@ -207,6 +211,9 @@ func isMachineFormat(format string) bool {
 type findingsOutput struct {
 	format, ignoreFile, vexFile, failOn string
 	kev, sarifOmitSuppressed, offline   bool
+	failOnSet                           bool
+	cfg                                 *config.Config
+	rev                                 *reviewOpts
 }
 
 // writeFindings applies KEV, .ojoignore and VEX to findings (and
@@ -227,6 +234,7 @@ func writeFindings(cmd *cobra.Command, target string, findings []model.Finding, 
 	if err != nil {
 		return fmt.Errorf("loading VEX file: %w", err)
 	}
+	review.Fingerprint("", findings, issues)
 	kept, suppressed, keptIssues, suppressedIssues := ignore.Apply(findings, issues, ignoreRules, "", time.Now())
 	findings, issues = kept, keptIssues
 	if len(vexStatements) > 0 {
@@ -236,6 +244,11 @@ func writeFindings(cmd *cobra.Command, target string, findings []model.Finding, 
 	}
 
 	rep := report.Report{Target: target, Findings: findings, Issues: issues, SuppressedFindings: suppressed, SuppressedIssues: suppressedIssues}
+	fail, err := o.rev.apply(cmd, &rep, o.cfg, o.failOn, o.failOnSet)
+	if err != nil {
+		return err
+	}
+	findings, issues = rep.Findings, rep.Issues
 	switch o.format {
 	case "json":
 		if err := rep.JSON(cmd.OutOrStdout()); err != nil {
@@ -254,7 +267,7 @@ func writeFindings(cmd *cobra.Command, target string, findings []model.Finding, 
 		rep.Table(cmd.OutOrStdout(), "")
 	}
 
-	if failsThreshold(o.failOn, findings, issues) {
+	if fail {
 		return ErrFindingsFound
 	}
 	return nil

@@ -48,6 +48,17 @@ type sarifResult struct {
 	Locations    []sarifLocation    `json:"locations"`
 	Suppressions []sarifSuppression `json:"suppressions,omitempty"`
 	Properties   map[string]any     `json:"properties,omitempty"`
+
+	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
+}
+
+// fingerprints is a result's partialFingerprints entry: ojo's own stable
+// fingerprint, the one .ojo/reviews.yaml and baselines refer to.
+func fingerprints(fp string) map[string]string {
+	if fp == "" {
+		return nil
+	}
+	return map[string]string{"ojo/v1": fp}
 }
 
 // kevProperties is the SARIF result.properties bag for a --kev-annotated
@@ -140,7 +151,8 @@ func (r Report) SARIFWith(w io.Writer, root string, opts SARIFOptions) error {
 				Locations: []sarifLocation{{PhysicalLocation: sarifPhysicalLocation{
 					ArtifactLocation: sarifArtifactLocation{URI: sarifPath(root, f.Package.Source)},
 				}}},
-				Properties: kevProperties(v.KEV, v.KEVDateAdded),
+				Properties:          kevProperties(v.KEV, v.KEVDateAdded),
+				PartialFingerprints: fingerprints(v.Fingerprint),
 			})
 		}
 	}
@@ -154,10 +166,11 @@ func (r Report) SARIFWith(w io.Writer, root string, opts SARIFOptions) error {
 			region = &sarifRegion{StartLine: iss.Line}
 		}
 		results = append(results, sarifResult{
-			RuleID:     iss.RuleID,
-			Level:      sarifLevel(iss.Severity),
-			Message:    sarifMessage{Text: iss.Message},
-			Properties: issueProperties(iss),
+			RuleID:              iss.RuleID,
+			Level:               sarifLevel(iss.Severity),
+			Message:             sarifMessage{Text: iss.Message},
+			Properties:          issueProperties(iss),
+			PartialFingerprints: fingerprints(iss.Fingerprint),
 			Locations: []sarifLocation{{PhysicalLocation: sarifPhysicalLocation{
 				ArtifactLocation: sarifArtifactLocation{URI: sarifPath(root, iss.File)},
 				Region:           region,
@@ -182,8 +195,9 @@ func (r Report) SARIFWith(w io.Writer, root string, opts SARIFOptions) error {
 			Locations: []sarifLocation{{PhysicalLocation: sarifPhysicalLocation{
 				ArtifactLocation: sarifArtifactLocation{URI: sarifPath(root, sf.Package.Source)},
 			}}},
-			Suppressions: []sarifSuppression{{Kind: "external", Justification: sf.Reason}},
-			Properties:   kevProperties(v.KEV, v.KEVDateAdded),
+			Suppressions:        []sarifSuppression{{Kind: "external", Justification: sf.Reason}},
+			Properties:          kevProperties(v.KEV, v.KEVDateAdded),
+			PartialFingerprints: fingerprints(v.Fingerprint),
 		})
 	}
 
@@ -197,10 +211,11 @@ func (r Report) SARIFWith(w io.Writer, root string, opts SARIFOptions) error {
 			region = &sarifRegion{StartLine: iss.Line}
 		}
 		results = append(results, sarifResult{
-			RuleID:     iss.RuleID,
-			Level:      sarifLevel(iss.Severity),
-			Message:    sarifMessage{Text: iss.Message},
-			Properties: issueProperties(iss),
+			RuleID:              iss.RuleID,
+			Level:               sarifLevel(iss.Severity),
+			Message:             sarifMessage{Text: iss.Message},
+			Properties:          issueProperties(iss),
+			PartialFingerprints: fingerprints(iss.Fingerprint),
 			Locations: []sarifLocation{{PhysicalLocation: sarifPhysicalLocation{
 				ArtifactLocation: sarifArtifactLocation{URI: sarifPath(root, iss.File)},
 				Region:           region,

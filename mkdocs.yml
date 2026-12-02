@@ -26,6 +26,7 @@ nav:
           - License: guide/scanner/license.md
       - SBOM: guide/sbom.md
       - Configuration: guide/configuration.md
+      - Reviews and Quality Gate: guide/review.md
       - CI Setup: guide/ci.md
   - Reference:
       - CLI Reference: reference/cli.md
