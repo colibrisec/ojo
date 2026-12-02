@@ -99,3 +99,29 @@ func TestServerSideXSS(t *testing.T) {
 		"web.py:5 py-xss HIGH",
 	})
 }
+
+func TestTaintPropagationEdges(t *testing.T) {
+	got := scanFindings(t, map[string]string{
+		"v.php": "<?php\n$d = $_GET;\necho 'a', $d['x'];\necho $o->name ?? 'x';\necho isset($_GET['y']) ? $_GET['y'] : '';\necho intval($_GET['n']), 'safe';\n$m = $req->obj->prop;\n",
+		"s.blade.php": "<p>{!! e(request('a')) !!}</p>\n<p>{!! request('b') !!}</p>\n",
+		"c.rb": "class C\n  def a\n    x = params[:q]\n    @a = raw(x.to_i)\n    @b = raw(params[:items][0])\n    @c = raw(x.present? ? 'y' : x)\n    render inline: params[:t]\n  end\nend\n",
+		"w.py": "from flask import request, make_response\ndef a():\n    d = request.args\n    make_response(d['x'])\n    make_response(int(request.args['n']))\n    make_response(render(name=request.args['n']))\n    make_response(request.args['a'] if True else 'b')\n",
+		"S.java": "class S { void g(HttpServletRequest request, HttpServletResponse response) {\n  response.getWriter().print(request.getParameter(\"n\").length());\n  response.getWriter().print(request.getParameter(\"n\").toUpperCase());\n} }\n",
+		"d.js": "const q = location.hash;\nother.replace(q);\ndoc.location.replace(q);\nwin.open(q);\nwindow.open(`/fixed?${q}`);\nlink.setAttribute('onclick', q);\nlink.setAttribute('data-x', q);\n",
+	}, "")
+	want := []string{
+		"S.java:3 java-xss HIGH",
+		"c.rb:5 ruby-xss HIGH",
+		"c.rb:6 ruby-xss HIGH",
+		"c.rb:7 ruby-xss HIGH",
+		"d.js:3 js-dom-xss HIGH",
+		"d.js:6 js-dom-xss HIGH",
+		"s.blade.php:2 php-xss HIGH",
+		"v.php:3 php-xss HIGH",
+		"v.php:5 php-xss HIGH",
+		"w.py:4 py-xss HIGH",
+		"w.py:6 py-xss HIGH",
+		"w.py:7 py-xss HIGH",
+	}
+	expect(t, filterRules(got, "xss"), want)
+}

@@ -291,6 +291,11 @@ func javaExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string
 	if n == nil {
 		return false
 	}
+	if n.Type(javaLang) == "method_invocation" {
+		if name := n.ChildByFieldName("name", javaLang); name != nil && javaSanitizers[string(name.Text(src))] {
+			return false
+		}
+	}
 	if javaRootedAtRequest(n, src) || javaIsEnvSource(n, src) || tsCallReturnsTaint(n, lang) {
 		return true
 	}
@@ -304,10 +309,6 @@ func javaExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string
 		}
 		return javaExprTainted(n.ChildByFieldName("left", javaLang), lang, src, env) || javaExprTainted(n.ChildByFieldName("right", javaLang), lang, src, env)
 	case "method_invocation":
-		name := n.ChildByFieldName("name", javaLang)
-		if name != nil && javaSanitizers[string(name.Text(src))] {
-			return false
-		}
 		// A method of a tainted value returns it in some form: name.trim().
 		if obj := n.ChildByFieldName("object", javaLang); obj != nil && javaExprTainted(obj, lang, src, env) {
 			return true
