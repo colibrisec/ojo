@@ -19,6 +19,7 @@ type Config struct {
 	Scanners string       `yaml:"scanners"`
 	Format   string       `yaml:"format"`
 	FailOn   string       `yaml:"fail-on"`
+	Severity []string     `yaml:"severity"`
 	Quality  Quality      `yaml:"quality"`
 	License  License      `yaml:"license"`
 	Offline  bool         `yaml:"offline"`
@@ -92,6 +93,13 @@ func Load(explicitPath string) (*Config, error) {
 	case "", "any", "none", "info", "low", "medium", "high", "critical":
 	default:
 		return nil, fmt.Errorf("parsing %s: fail-on must be any, info, low, medium, high, critical or none, got %q", path, c.FailOn)
+	}
+	for _, sev := range c.Severity {
+		switch strings.ToLower(strings.TrimSpace(sev)) {
+		case "critical", "high", "medium", "moderate", "low", "info", "unknown":
+		default:
+			return nil, fmt.Errorf("parsing %s: severity entries must be critical, high, medium, low, info or unknown, got %q", path, sev)
+		}
 	}
 	switch c.License.Unknown {
 	case "", "warn", "fail", "ignore":

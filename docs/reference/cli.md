@@ -82,6 +82,7 @@ Flags:
       --scanners string            comma-separated scanners to run: vuln, secret, misconfig, sast, quality, license (default "vuln")
       --secret-git-history         also scan git commit history (current branch) for secrets that were committed and later removed; requires root to be a git repository
       --secret-rules-file string   path to a YAML file of additional secret rules (same shape as the built-in rules), run alongside --scanners secret
+      --severity string            only report findings with these severities, comma-separated: critical, high, medium, low, info, unknown (default: all); also severity: in .ojo.yaml
       --vex-file string            path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
       --write-baseline             record every current finding in the quality gate's baseline (gate.baseline in .ojo.yaml, default .ojo/baseline.json), so the gate counts only new ones
 ```
@@ -200,6 +201,7 @@ Flags:
       --sarif-omit-suppressed                   omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
       --scanners string                         comma-separated scanners to run: vuln, license, secret, signature (default "vuln")
       --secret-rules-file string                path to a YAML file of additional secret rules (same shape as the built-in set), run alongside --scanners secret
+      --severity string                         only report findings with these severities, comma-separated: critical, high, medium, low, info, unknown (default: all); also severity: in .ojo.yaml
       --signature-key string                    with --scanners signature: path to a PEM public key the image must be signed with (cosign sign --key); default is keyless Sigstore verification
       --vex-file string                         path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
       --write-baseline                          record every current finding in the quality gate's baseline (gate.baseline in .ojo.yaml, default .ojo/baseline.json), so the gate counts only new ones
@@ -233,6 +235,7 @@ Flags:
       --reviews-file string        path to the reviews file (default: .ojo/reviews.yaml, or reviews: in .ojo.yaml); see ojo review
       --sarif-omit-suppressed      omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
       --scanners string            comma-separated scanners to run: vuln, license (default "vuln")
+      --severity string            only report findings with these severities, comma-separated: critical, high, medium, low, info, unknown (default: all); also severity: in .ojo.yaml
       --vex-file string            path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
       --write-baseline             record every current finding in the quality gate's baseline (gate.baseline in .ojo.yaml, default .ojo/baseline.json), so the gate counts only new ones
 ```

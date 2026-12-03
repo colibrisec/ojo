@@ -34,6 +34,7 @@ func imageCmd() *cobra.Command {
 	var failOn string
 	var off offlineOpts
 	var rev reviewOpts
+	var sev severityOpts
 
 	cmd := &cobra.Command{
 		Use:   "image [ref]",
@@ -52,6 +53,9 @@ func imageCmd() *cobra.Command {
 			}
 			failOnLevel, err := resolveFailOn(failOn, cmd.Flags().Changed("fail-on"), cfg.FailOn)
 			if err != nil {
+				return err
+			}
+			if err := sev.resolve(cmd, cfg.Severity); err != nil {
 				return err
 			}
 			if cfg.Format != "" && !cmd.Flags().Changed("format") {
@@ -134,7 +138,7 @@ func imageCmd() *cobra.Command {
 			}
 			return writeFindings(cmd, fmt.Sprintf("%s (%s)", ref, osLabel), findings, issues, findingsOutput{
 				format: format, ignoreFile: ignoreFile, vexFile: vexFile, kev: kevFlag, sarifOmitSuppressed: sarifOmitSuppressed, failOn: failOnLevel, offline: off.offline,
-				failOnSet: cmd.Flags().Changed("fail-on") || cfg.FailOn != "", cfg: cfg, rev: &rev,
+				failOnSet: cmd.Flags().Changed("fail-on") || cfg.FailOn != "", cfg: cfg, rev: &rev, sev: &sev,
 			})
 		},
 	}
@@ -147,6 +151,7 @@ func imageCmd() *cobra.Command {
 	cmd.Flags().StringVar(&certIssuer, "certificate-oidc-issuer", "", "with --scanners signature: required OIDC issuer of the signer, e.g. https://token.actions.githubusercontent.com")
 	cmd.Flags().StringVar(&certIssuerRe, "certificate-oidc-issuer-regexp", "", "with --scanners signature: regular expression the OIDC issuer must match")
 	cmd.Flags().StringVar(&failOn, "fail-on", "any", failOnUsage)
+	sev.register(cmd)
 	cmd.Flags().StringVar(&secretRulesFile, "secret-rules-file", "", "path to a YAML file of additional secret rules (same shape as the built-in set), run alongside --scanners secret")
 	cmd.Flags().StringVar(&configPath, "config", "", "path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)")
 	cmd.Flags().StringVar(&ignoreFile, "ignore-file", "", "path to a .ojoignore file (default: .ojoignore in the current directory, if present)")
@@ -214,6 +219,7 @@ type findingsOutput struct {
 	failOnSet                           bool
 	cfg                                 *config.Config
 	rev                                 *reviewOpts
+	sev                                 *severityOpts
 }
 
 // writeFindings applies KEV, .ojoignore and VEX to findings (and
@@ -235,6 +241,7 @@ func writeFindings(cmd *cobra.Command, target string, findings []model.Finding, 
 		return fmt.Errorf("loading VEX file: %w", err)
 	}
 	review.Fingerprint("", findings, issues)
+	findings, issues = o.sev.filter(findings, issues)
 	kept, suppressed, keptIssues, suppressedIssues := ignore.Apply(findings, issues, ignoreRules, "", time.Now())
 	findings, issues = kept, keptIssues
 	if len(vexStatements) > 0 {

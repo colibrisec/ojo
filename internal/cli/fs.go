@@ -43,6 +43,7 @@ func fsCmd() *cobra.Command {
 	var hotspots bool
 	var off offlineOpts
 	var rev reviewOpts
+	var sev severityOpts
 
 	cmd := &cobra.Command{
 		Use:   "fs [path]",
@@ -64,6 +65,9 @@ func fsCmd() *cobra.Command {
 			}
 			failOnLevel, err := resolveFailOn(failOn, cmd.Flags().Changed("fail-on"), cfg.FailOn)
 			if err != nil {
+				return err
+			}
+			if err := sev.resolve(cmd, cfg.Severity); err != nil {
 				return err
 			}
 			if cfg.Format != "" && !cmd.Flags().Changed("format") {
@@ -210,6 +214,7 @@ func fsCmd() *cobra.Command {
 			}
 
 			review.Fingerprint(root, rep.Findings, rep.Issues)
+			rep.Findings, rep.Issues = sev.filter(rep.Findings, rep.Issues)
 			kept, suppressedFindings, keptIssues, suppressedIssues := ignore.Apply(rep.Findings, rep.Issues, ignoreRules, root, time.Now())
 			rep.Findings, rep.Issues = kept, keptIssues
 			rep.SuppressedFindings, rep.SuppressedIssues = suppressedFindings, suppressedIssues
@@ -286,6 +291,7 @@ func fsCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&format, "format", "f", "table", "output format: table, json, sbom, spdx, sarif, vex")
 	cmd.Flags().StringVar(&scanners, "scanners", "vuln", "comma-separated scanners to run: vuln, secret, misconfig, sast, quality, license")
 	cmd.Flags().StringVar(&failOn, "fail-on", "any", failOnUsage)
+	sev.register(cmd)
 	cmd.Flags().StringVar(&configPath, "config", "", "path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)")
 	cmd.Flags().BoolVarP(&gitlab, "gitlab", "g", false, "write GitLab-compatible security reports (gl-dependency-scanning-report.json, gl-sast-report.json, gl-secret-detection-report.json, gl-sbom-report.cdx.json) instead of -f/--format output; runs the vuln, secret, misconfig, and sast scanners, plus quality (and gl-code-quality-report.json) when --scanners or .ojo.yaml includes it")
 	cmd.Flags().StringVar(&rulesDir, "rules-dir", "", "directory of custom *.yaml SAST rules (default: <path>/.ojo/rules, if present); runs alongside --scanners sast")

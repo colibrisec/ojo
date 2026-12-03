@@ -17,6 +17,7 @@ fail-on: high        # exit 1 only on HIGH or CRITICAL
 | `--fail-on any` (default) | Any finding fails the job |
 | `--fail-on high` | Only HIGH and CRITICAL fail it; lower ones are still reported |
 | `--fail-on none` | Report only, never fail |
+| `--severity critical,high` | Report only CRITICAL and HIGH; everything else is left out of the report and the exit code |
 
 For per-finding decisions and a gate that counts only new findings, see [Reviews and Quality Gate](review.md). Accept reviewed findings in `.ojoignore` (rule ID, path glob, reason, optional `expires:` date) rather than lowering the threshold. Suppressed findings don't count toward the exit code. See [Configuration: `.ojoignore`](configuration.md).
 
