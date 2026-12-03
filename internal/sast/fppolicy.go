@@ -2,7 +2,9 @@ package sast
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/colibrisec/ojo/internal/model"
@@ -95,16 +97,11 @@ var testDirs = map[string]bool{"test": true, "tests": true, "testdata": true, "f
 // isTestFile reports whether rel (relative to the scan root) is test code by
 // the usual convention for its language, or sits under a test directory.
 func isTestFile(rel string) bool {
+	if inTestDir(rel) {
+		return true
+	}
 	rel = filepath.ToSlash(rel)
-	dir, name := "", rel
-	if i := strings.LastIndex(rel, "/"); i >= 0 {
-		dir, name = rel[:i], rel[i+1:]
-	}
-	for _, seg := range strings.Split(dir, "/") {
-		if testDirs[seg] {
-			return true
-		}
-	}
+	name := rel[strings.LastIndex(rel, "/")+1:]
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
 	switch ext {
@@ -121,6 +118,36 @@ func isTestFile(rel string) bool {
 	default:
 		if jsLangForPath(name) != nil {
 			return strings.Contains(stem, ".test") || strings.Contains(stem, ".spec")
+		}
+	}
+	return false
+}
+
+var phpTestMarkerRe = regexp.MustCompile(`\bTestCase\b|\bPHPUnit\b|\\test\\Unit\b|\bextends\s+Unit\b`)
+
+// isTestSource is isTestFile, except that a PHP *Test.php outside a test
+// directory must also read like a test: console commands and services are
+// often named FooTest.
+func isTestSource(rel, path string) bool {
+	if !isTestFile(rel) {
+		return false
+	}
+	if filepath.Ext(rel) != ".php" || inTestDir(rel) {
+		return true
+	}
+	src, err := os.ReadFile(path)
+	return err != nil || phpTestMarkerRe.Match(src)
+}
+
+func inTestDir(rel string) bool {
+	rel = filepath.ToSlash(rel)
+	i := strings.LastIndex(rel, "/")
+	if i < 0 {
+		return false
+	}
+	for _, seg := range strings.Split(rel[:i], "/") {
+		if testDirs[seg] {
+			return true
 		}
 	}
 	return false

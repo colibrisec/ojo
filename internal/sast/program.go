@@ -109,6 +109,7 @@ var (
 	jsMethodDefQuery   = mustTriQuery(`(method_definition name: (property_identifier) @fname body: (statement_block) @body) @def`)
 	jsArrowDefQuery    = mustTriQuery(`(variable_declarator name: (identifier) @fname value: (arrow_function body: (_) @body) @def)`)
 	jsFuncExprDefQuery = mustTriQuery(`(variable_declarator name: (identifier) @fname value: (function_expression body: (statement_block) @body) @def)`)
+	jsPairDefQuery     = mustTriQuery(`(pair key: (property_identifier) @fname value: [(function_expression body: (statement_block) @body) (arrow_function body: (_) @body)] @def)`)
 	phpMethodDefQuery  = mustPHPQuery(`(method_declaration name: (name) @fname body: (compound_statement) @body) @def`)
 	phpStaticCallQuery = mustPHPQuery(`(scoped_call_expression scope: (name) @recv name: (name) @fn arguments: (arguments) @args) @call`)
 	phpMemberCallQuery = mustPHPQuery(`(member_call_expression object: (variable_name) @recv name: (name) @fn arguments: (arguments) @args) @call`)
@@ -144,13 +145,13 @@ var (
 	jsSpec = tsLangSpec{
 		boundary: jsFuncBoundary,
 		defs: func(l *gts.Language) []*gts.Query {
-			return []*gts.Query{jsFuncDeclQuery.forLang(l), jsMethodDefQuery.forLang(l), jsArrowDefQuery.forLang(l), jsFuncExprDefQuery.forLang(l)}
+			return []*gts.Query{jsFuncDeclQuery.forLang(l), jsMethodDefQuery.forLang(l), jsArrowDefQuery.forLang(l), jsFuncExprDefQuery.forLang(l), jsPairDefQuery.forLang(l)}
 		},
 		calls: func(l *gts.Language) []*gts.Query {
 			return []*gts.Query{jsFreeCallQuery.forLang(l), jsQualCallQuery.forLang(l), jsThisCallQuery.forLang(l)}
 		},
 		paramName: identifierParamName, assignInfo: jsAssignInfo, exprTainted: jsExprTainted,
-		selfRecv: map[string]bool{"this": true},
+		selfRecv: map[string]bool{"this": true, "self": true, "that": true, "_this": true},
 	}
 )
 
@@ -236,8 +237,8 @@ func tsDefBodies(root *gts.Node, lang *gts.Language, src []byte, spec *tsLangSpe
 
 // summarizeTS records a file's definitions and call sites.
 func summarizeTS(path string, root *gts.Node, lang *gts.Language, src []byte, spec *tsLangSpec) tsSummary {
-	tsCurrentRoot = root
-	defer func() { tsCurrentRoot = nil }()
+	tsCurrentRoot, jsRemoteOn = root, true
+	defer func() { tsCurrentRoot, jsRemoteOn = nil, false }()
 	var s tsSummary
 	defParams := map[int][]string{}
 	bodies := map[int]*gts.Node{}

@@ -34,12 +34,24 @@ func todoIssue(path string, line int, text string) model.Issue {
 		"TODO/FIXME comment", "tracked comment: "+strings.TrimSpace(text))
 }
 
+// commentTODOs reports each line of a comment that starts at line and
+// carries a marker, so a docblock's @todo is placed where it's written.
+func commentTODOs(path string, line int, text string) []model.Issue {
+	var issues []model.Issue
+	for i, l := range strings.Split(text, "\n") {
+		if todoMarkerRe.MatchString(l) {
+			issues = append(issues, todoIssue(path, line+i, strings.TrimLeft(strings.TrimSpace(l), "/*# ")))
+		}
+	}
+	return issues
+}
+
 // tsFindTODOs walks every node in a tree-sitter tree (including "extra"
 // nodes — comments are extras in every one of these grammars) looking for
 // a comment node whose text matches todoMarkerRe.
 func tsFindTODOs(n *gts.Node, lang *gts.Language, src []byte, path string, isComment func(string) bool, issues *[]model.Issue) {
-	if isComment(n.Type(lang)) && todoMarkerRe.MatchString(string(n.Text(src))) {
-		*issues = append(*issues, todoIssue(path, int(n.StartPoint().Row)+1, string(n.Text(src))))
+	if isComment(n.Type(lang)) {
+		*issues = append(*issues, commentTODOs(path, int(n.StartPoint().Row)+1, string(n.Text(src)))...)
 	}
 	cc := n.ChildCount()
 	for i := 0; i < cc; i++ {
@@ -78,9 +90,7 @@ func scanTODOComments(root string) ([]model.Issue, error) {
 			}
 			for _, cg := range f.Comments {
 				for _, c := range cg.List {
-					if todoMarkerRe.MatchString(c.Text) {
-						issues = append(issues, todoIssue(path, fset.Position(c.Pos()).Line, c.Text))
-					}
+					issues = append(issues, commentTODOs(path, fset.Position(c.Pos()).Line, c.Text)...)
 				}
 			}
 		case strings.HasSuffix(path, ".py"):
