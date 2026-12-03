@@ -6,9 +6,28 @@ Static analysis over Go, Python, JavaScript/TypeScript, PHP, Ruby, and Java sour
 
 Off by default — enable with `--scanners sast`.
 
-## Rule categories: Vulnerability vs. Bug
+## Rule categories
 
-Every rule up through the previous round was security-shaped: a suspicious sink, a dangerous API, tainted input reaching one — SonarQube's "Vulnerability" category. This round added ojo's first "Bug"/reliability rules — `*-empty-exception-handler`, `*-empty-block`, `*-unreachable-code` — plain correctness issues with no security angle at all (a silently-swallowed exception, dead code after a `return`). They're not a separate scanner or `--scanners` value: they run as part of `sast` alongside everything else, distinguishable only by rule ID and by reading the rule tables below — ojo's `model.Issue` has no `Category`/`Type` field to filter on yet, since nothing downstream (report formats, `--fail-on`) needed that distinction before now. Add one if a consumer actually needs to filter Bug from Vulnerability findings; don't add it speculatively.
+Every finding carries a category, SonarQube's classification, in JSON output (`category`) and SARIF result properties:
+
+- **vulnerability**: a dangerous sink, API or configuration, most rules
+- **bug**: a reliability issue with no security angle (`*-empty-exception-handler`, `*-empty-block`, `*-unreachable-code`)
+- **hotspot**: security-sensitive code a person should review, off by default (see below)
+- **code-smell**: maintainability, from the [quality scanner](quality.md)
+
+## Security hotspots
+
+Hotspots are code that isn't a vulnerability on its own but needs a person to decide whether it's safe in context, as in SonarQube. They're off by default; turn them on with `--hotspots` or `hotspots: true` in `.ojo.yaml`. Each is LOW severity with category `hotspot`, and its message names the SonarQube category it corresponds to.
+
+| Rule (`<lang>-hotspot-…`) | SonarQube category | Languages | Detects |
+|---|---|---|---|
+| `weak-random` | weak-cryptography | all | Non-cryptographic random numbers: `Math.random()`, `rand()`/`mt_rand()`/`uniqid()`/`shuffle()`, `random.*`, Ruby `rand`/`Random`, `java.util.Random`, Go `math/rand` |
+| `cleartext-url` | encrypt-data | all | `http://`, `ftp://`, `telnet://` or `ws://` URLs in string literals, except localhost, `example.*`, `*.local`/`.test`/`.internal` and XML namespace URIs |
+| `debug-mode` | insecure-conf | Python, PHP, JS, Java, Ruby | Django `DEBUG = True`, Flask `run(debug=True)`, PHP `display_errors`, Symfony `Debug::enable()`, Express `errorhandler()`, Spring `@EnableWebSecurity(debug = true)`, Rails `consider_all_requests_local` |
+| `file-permissions` | permission | all | World-writable `chmod`/`mkdir`/`umask(0)`, `rwxrwxrwx` POSIX permissions, Java `setWritable(true, false)` |
+| `csrf-disabled` | csrf | Python, Java, Ruby, PHP | `@csrf_exempt`, `WTF_CSRF_ENABLED = False`, Spring `csrf().disable()`, Rails `skip_before_action :verify_authenticity_token`, Laravel `VerifyCsrfToken::$except` entries |
+
+Hotspots skip comments and test files.
 
 ## False-positive policy
 
@@ -90,12 +109,13 @@ Other languages are still out of scope — revisit per-language the same way Pyt
 | `go-empty-block` | LOW | An `if`/`else`/`for`/`for-range` body with no statements at all (Bug, not Vulnerability — see above) |
 | `go-ssrf` | HIGH / LOW | `net/http`'s `Get`/`Post`/`Head`/`PostForm`/`NewRequest`/`NewRequestWithContext` with a URL carrying request input (directly, through a local variable, or via `fmt.Sprintf`/concatenation). HIGH when input can choose the host, LOW when only the path or query (see False-positive policy) |
 
-## Built-in rules — Python (28)
+## Built-in rules — Python (29)
 
 | Rule | Severity | Detects |
 |---|---|---|
 | `py-hardcoded-secret` | MEDIUM | A literal string assigned to a variable named `password`/`secret`/`apikey`/`token` |
 | `py-eval-exec` | HIGH | `eval(...)` or `exec(...)` called at all |
+| `py-xss` | HIGH | Request input in an HTML response: a Flask/FastAPI route's returned string, `make_response`/`Response`/`HttpResponse`/`HTMLResponse`, or marked safe with `Markup`/`mark_safe` |
 | `py-command-injection` | HIGH | `os.system(...)`/`os.popen(...)`, or `subprocess.{run,call,Popen,check_call,check_output}(..., shell=True)` |
 | `py-sql-injection` | HIGH | `.execute(`/`.executemany(` with a query built via f-string interpolation, `%`-formatting, concatenation, or `.format(...)`, or (taint tracking) a local variable derived from request/env input, instead of parameter placeholders |
 | `py-weak-hash` | LOW | `hashlib.md5`/`hashlib.sha1` usage |
@@ -123,7 +143,7 @@ Other languages are still out of scope — revisit per-language the same way Pyt
 | `py-empty-exception-handler` | MEDIUM | A bare `except: pass`/`except X: pass` — the entire body is one `pass` statement (Bug, not Vulnerability — see above) |
 | `py-unreachable-code` | LOW | A statement immediately following a `return`/`raise`/`break`/`continue` in the same block (Bug, not Vulnerability — see above) |
 
-## Built-in rules — JavaScript / TypeScript / TSX (24)
+## Built-in rules — JavaScript / TypeScript / TSX (27)
 
 Applies to `.js`/`.jsx`/`.mjs`/`.cjs` (javascript grammar), `.ts`/`.mts`/`.cts` (typescript grammar), and `.tsx` (tsx grammar). `js-react-dangerously-set-innerhtml` only runs against the js/tsx grammars — plain TypeScript can't contain JSX.
 
@@ -137,8 +157,10 @@ Applies to `.js`/`.jsx`/`.mjs`/`.cjs` (javascript grammar), `.ts`/`.mts`/`.cts` 
 | `js-weak-cipher` | MEDIUM | `crypto.createCipher(iv)`/`createDecipher(iv)` where the algorithm string contains `DES`, `RC4`, or `ECB` |
 | `js-insecure-random-for-secrets` | INFO | `Math.random()` used inside a function whose name suggests it generates a token/session/secret |
 | `js-tls-verify-disabled` | HIGH | An object literal with `rejectUnauthorized: false` |
-| `js-dom-xss-innerhtml` | HIGH | `.innerHTML`/`.outerHTML` assigned user input (the URL, referrer, cookies, `window.name`, or a request), directly or through variables and function calls |
-| `js-dom-xss` | HIGH | User input passed to `document.write`/`writeln`, `insertAdjacentHTML`, or jQuery's `.html()`/`.append()`/`.prepend()`/`.after()`/`.before()`/`.replaceWith()`/`.wrap()` |
+| `js-dom-xss-innerhtml` | HIGH | `.innerHTML`/`.outerHTML` assigned user input (the URL, referrer, cookies, `window.name`, `postMessage` data, Angular route parameters, or a request), directly or through variables and function calls |
+| `js-dom-xss` | HIGH | User input passed to `document.write`/`writeln`, `insertAdjacentHTML`, jQuery's `.html()`/`.append()`/`.prepend()`/`.after()`/`.before()`/`.replaceWith()`/`.wrap()` or `$(...)`, Angular's `bypassSecurityTrust*()`, or a URL sink where a `javascript:` URL runs script: `location`/`location.href`/`.assign()`/`.replace()`, `window.open()`, `.href`/`.src`/`.action`, `setAttribute`/jQuery `.attr()` on `href`/`src`/`action`/`on*`. A URL that starts with a fixed path or scheme isn't reported |
+| `js-reflected-xss` | HIGH | Request data written into a Node HTTP response body (`res.send`/`write`/`end`, including `res.status(...).send`); `res.json()` isn't reported |
+| `js-angular-bypass-sanitizer` | MEDIUM | Angular's `bypassSecurityTrustHtml`/`Script`/`Style`/`Url`/`ResourceUrl` on a value that isn't a literal and isn't known user input: stored data rendered as trusted HTML is stored XSS |
 | `js-react-dangerously-set-innerhtml` | MEDIUM | `dangerouslySetInnerHTML` used at all (js/tsx only) |
 | `js-open-redirect` | MEDIUM | `res.redirect(...)` where `req`/`request` input can choose the destination (same split as `go-open-redirect`) |
 | `js-jwt-none-algorithm` | HIGH | An object literal with `algorithm: 'none'` |
@@ -155,7 +177,7 @@ Applies to `.js`/`.jsx`/`.mjs`/`.cjs` (javascript grammar), `.ts`/`.mts`/`.cts` 
 | `js-unreachable-code` | LOW | A statement immediately following a `return`/`throw`/`break`/`continue` in the same block (Bug, not Vulnerability — see above) |
 | `js-ssrf` | HIGH / LOW | `fetch(...)` or `axios.get/post/put/delete(...)` with a URL derived from request/env input (directly, or through a local variable — taint tracking) or built via template-literal interpolation/concatenation |
 
-## Built-in rules — PHP (25)
+## Built-in rules — PHP (26)
 
 | Rule | Severity | Detects |
 |---|---|---|
@@ -168,6 +190,7 @@ Applies to `.js`/`.jsx`/`.mjs`/`.cjs` (javascript grammar), `.ts`/`.mts`/`.cts` 
 | `php-insecure-deserialization` | HIGH | `unserialize(...)` called at all |
 | `php-insecure-random-for-secrets` | INFO | `rand()`/`mt_rand()` used inside a function whose name suggests it generates a token/session/secret |
 | `php-tls-verify-disabled` | HIGH | An array literal with `'verify_peer'`/`'verify_peer_name' => false`, or `curl_setopt(..., CURLOPT_SSL_VERIFYPEER`/`CURLOPT_SSL_VERIFYHOST, false)` |
+| `php-xss` | HIGH | Request input written into the page unescaped: `echo`, `print`, `printf`/`vprintf`, `<?= ?>`, and Blade's raw `{!! !!}`. `htmlspecialchars`/`htmlentities`/`e()`/WordPress `esc_*`/`strip_tags`/numeric conversion clear it |
 | `php-lfi-include` | HIGH / LOW | `include`/`include_once`/`require`/`require_once` with a path from request input (HIGH) or another variable (LOW); paths built only from literals and constants (`__DIR__`, `dirname(__FILE__)`, `APP_ROOT`, `self::DIR`) aren't reported |
 | `php-preg-replace-eval-modifier` | HIGH | `preg_replace(...)` whose pattern uses the `/e` modifier (evaluates the replacement as PHP code) |
 | `php-open-redirect` | MEDIUM | `header("Location: ...")` where superglobal input can choose the destination (same split as `go-open-redirect`) |
@@ -185,12 +208,13 @@ Applies to `.js`/`.jsx`/`.mjs`/`.cjs` (javascript grammar), `.ts`/`.mts`/`.cts` 
 | `php-empty-block` | LOW | An `if`/`else`/`while`/`for` body with no statements at all (Bug, not Vulnerability — see above) |
 | `php-unreachable-code` | LOW | A statement immediately following a `throw`/`return`/`break`/`continue` in the same block (Bug, not Vulnerability — see above) |
 
-## Built-in rules — Ruby (24)
+## Built-in rules — Ruby (25)
 
 | Rule | Severity | Detects |
 |---|---|---|
 | `ruby-hardcoded-secret` | MEDIUM | A literal string assigned to a variable named `password`/`secret`/`apikey`/`token` |
 | `ruby-eval-detected` | HIGH | `eval(...)` called at all, or `instance_eval`/`class_eval`/`module_eval` called with a string argument (the block form, `class_eval do ... end`, is ordinary metaprogramming and is not flagged) |
+| `ruby-xss` | HIGH | Request input that skips Rails' HTML escaping: `raw(...)`, `.html_safe`, `render html:`/`inline:` |
 | `ruby-command-injection` | HIGH | `system`/`exec`/`spawn`/`popen` (e.g. `IO.popen`) with a command built via `+` concatenation/interpolation, a backtick/`%x{}` subshell that interpolates a value, or (taint tracking) a local variable derived from params/env input, instead of a literal |
 | `ruby-sql-injection` | HIGH | `where`/`find_by_sql`/`execute`/`select_all`/`select_one`/`exec_query` with a query built via string interpolation or concatenation, or (taint tracking) a local variable derived from params/env input, instead of a bound parameter |
 | `ruby-weak-hash` | LOW | `Digest::MD5`/`Digest::SHA1` usage |
@@ -214,11 +238,12 @@ Applies to `.js`/`.jsx`/`.mjs`/`.cjs` (javascript grammar), `.ts`/`.mts`/`.cts` 
 | `ruby-empty-block` | LOW | An `if`/`else`/`while` body with no statements at all (Bug, not Vulnerability — see above) |
 | `ruby-unreachable-code` | LOW | A statement immediately following a `return`/`break`/`next` in the same `then`/method body (Bug, not Vulnerability — see above) |
 
-## Built-in rules — Java (23)
+## Built-in rules — Java (24)
 
 | Rule | Severity | Detects |
 |---|---|---|
 | `java-hardcoded-secret` | MEDIUM | A literal string assigned to a variable named `password`/`secret`/`apikey`/`token` |
+| `java-xss` | HIGH | Request input written to a servlet response (`response.getWriter()`/`getOutputStream()` `.write`/`print`/`println`/`append`/`printf`/`format`) without HTML encoding (OWASP Encoder `forHtml*`, `escapeHtml*`) |
 | `java-command-injection` | HIGH | `Runtime.getRuntime().exec(...)` or `new ProcessBuilder(...)` with a command built via `+` concatenation, or (taint tracking) a local variable derived from request/env input, instead of a literal/argument array |
 | `java-sql-injection` | HIGH | `Statement`'s `execute`/`executeQuery`/`executeUpdate` with a query built via `+` concatenation, or (taint tracking) a local variable derived from request/env input, instead of a `PreparedStatement` placeholder |
 | `java-weak-hash` | LOW | `MessageDigest.getInstance("MD5"/"SHA1"/"SHA-1")` |
@@ -246,6 +271,7 @@ Applies to `.js`/`.jsx`/`.mjs`/`.cjs` (javascript grammar), `.ts`/`.mts`/`.cts` 
 
 This is a curated, query-based linter, not a Semgrep replacement — yet. Specifically it has:
 
+- **Taint tracking beyond one function (tree-sitter languages).** A function that returns tainted data (directly, or by returning another such call's result) makes its call sites tainted, in the same file and, by the same name resolution as parameter seeding, across files: `function getParam(n) { return new URLSearchParams(location.search).get(n) }` taints every `getParam(...)`. Destructuring (`const { q } = req.query`, `a, b = request.args`, `[$a] = $_GET`) and compound assignment (`$html .= $_GET['x']`, `out += location.hash`) carry taint into the bound variables, and code outside any function is tracked with the file as its scope. A property, element or method of a tainted value is tainted in every language (`name.strip()`, `request.getParameter("n").trim()`, `params[:x].strip`), as are PHP interpolated strings and Python f-strings. Type conversions and HTML/shell escapers clear taint (`int()`/`intval`/`parseInt`/`to_i`, `html.escape`/`htmlspecialchars`/`escapeHtml`/`Encode.forHtml`, `shlex.quote`/`escapeshellarg`/`shellescape`). Not tracked: object fields (`this.x = tainted` then `this.x`), values that come back through callbacks or promises, and includes resolved at run time.
 - **Taint tracking: all six languages, intraprocedural.** Go's version (`internal/sast/taint.go`) walks `go/ast`; the other five (`internal/sast/taint_ts.go` plus per-language glue in each language's own file) walk the tree-sitter parse tree via the same idea — track local variables assigned (directly, or through concatenation/interpolation/a wrapping call) from a recognized taint source, within one function/method/lambda/closure body, so a sink rule sees through one local variable between the source and the call site (`next := r.URL.Query().Get("next")`/`next_url = request.args.get("next")`/`const next = req.query.next`/`$arg = $_GET['arg']`/`next_url = params[:next]`/`String next = request.getParameter("next")`, in each language respectively, all now fire on the corresponding open-redirect rule instead of requiring the source expression directly at the call site). Sources recognized per language: Go — `r`/`req`/`request`-rooted, `os.Getenv`/`os.LookupEnv`; Python — `request`-rooted, `os.getenv`/`os.environ`; JS/TS — `req`/`request`-rooted, `process.env`, and in the browser `location`, `document.URL`/`documentURI`/`baseURI`/`referrer`/`cookie` and `window.name` (a property or method of a tainted value is tainted too, so `new URLSearchParams(location.search).get("q")` and `location.hash.slice(1)` are; `parseInt`/`Number`, `encodeURIComponent`/`encodeURI` and HTML escapers such as `escapeHtml` or `DOMPurify.sanitize` clear it); PHP — `$_GET`/`$_POST`/`$_REQUEST`/`$_COOKIE`/`$_SERVER`/`$_FILES`, `getenv()`, and framework request input: `$request->...` (Laravel, Symfony, including `$request->query->get()`; not `user()`/`has()`/`isMethod()` and similar), `$this->request->...` (CodeIgniter), `request('x')`/`input()`/`old()` and `Request::`/`Input::` facades; Ruby — `params`/`request`-rooted, `ENV`; Java — `request`/`req`-rooted, `System.getenv()`. Wired into whichever of `*-open-redirect`/`*-path-traversal`/`*-command-injection`/`*-sql-injection` already had an argument to inspect: all four for Go/Python/JS/Ruby/Java; PHP only has `php-command-injection`/`php-sql-injection` wired in (`php-open-redirect` is a `header()`-text-substring rule, a fundamentally different shape that taint tracking doesn't fit without value propagation, not just source tracking — see the `php-open-redirect` bullet below; PHP has no `php-path-traversal` rule to begin with; `php-lfi-include` uses taint tracking to tell a request-derived path (HIGH) from any other variable (LOW)). Go's `checkPyCommandInjection`-equivalent (Python's `py-command-injection`) similarly wasn't touched: it flags `os.system(...)`/`subprocess(..., shell=True)` unconditionally regardless of the command argument, so there's no argument-shape check for taint tracking to extend.
   - Ceiling, same across all six: a linear pass over the function body in source order, not a real CFG (an assignment inside an `if` taints for the rest of the function on every path, not just the branch that ran). Taint crossing a function call is no longer a blanket gap — see the interprocedural bullet below for exactly which direction is now handled and which one (return-value propagation) turned out to already be covered by a different mechanism (`TestGoTaintSurvivesThroughAWrappingCall` pins that one).
   - Verified before writing any of the tree-sitter-side code (this project's usual rule): every function/method/lambda/closure node type across all five grammars exposes its body via a field literally named `"body"` — including single-expression arrow/lambda bodies that aren't a block at all — and `assignment`/`assignment_expression`-shaped nodes use `left`/`right` field names consistently across Python/PHP/Ruby/JS/Java. Confirmed by dumping real parse trees, not assumed from convention.

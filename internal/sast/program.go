@@ -37,10 +37,12 @@ type fnKey struct {
 type argDep struct {
 	base   [2]bool
 	params []string
+	calls  [][2]uint32 // spans of calls inside the argument
 }
 
 // callEdge is a resolved call from one function body to another.
 type callEdge struct {
+	path   string // the calling file
 	caller fnKey
 	callee fnKey
 	offset int // leading callee parameters the call doesn't pass (self/cls)
@@ -49,7 +51,7 @@ type callEdge struct {
 
 // programSeeds runs the fixpoint and returns, per env mode, the tainted
 // parameter names of each function.
-func programSeeds(params map[fnKey][]string, edges []callEdge) [2]map[fnKey]map[string]bool {
+func programSeeds(params map[fnKey][]string, edges []callEdge, returns callReturns) [2]map[fnKey]map[string]bool {
 	var out [2]map[fnKey]map[string]bool
 	for mode := range out {
 		seed := map[fnKey]map[string]bool{}
@@ -62,7 +64,7 @@ func programSeeds(params map[fnKey][]string, edges []callEdge) [2]map[fnKey]map[
 					if pi >= len(cp) || cp[pi] == "" || seed[e.callee][cp[pi]] {
 						continue
 					}
-					tainted := a.base[mode]
+					tainted := a.base[mode] || returns.any(mode, e.path, a.calls)
 					for _, p := range a.params {
 						if seed[e.caller][p] {
 							tainted = true
@@ -159,11 +161,15 @@ type tsFnDef struct {
 	params []string
 	file   string // normalized file stem
 	class  string // normalized enclosing class/module name
+
+	ret      [2]bool     // returns tainted data of its own, per env mode
+	retCalls [][2]uint32 // spans of calls whose result it returns
 }
 
 // tsCall is one call site, before resolution.
 type tsCall struct {
 	path   string
+	span   [2]uint32
 	caller fnKey // zero if the call isn't inside a defined function
 	callee string
 	recv   string // "" for a free call
@@ -234,10 +240,12 @@ func summarizeTS(path string, root *gts.Node, lang *gts.Language, src []byte, sp
 	defer func() { tsCurrentRoot = nil }()
 	var s tsSummary
 	defParams := map[int][]string{}
+	bodies := map[int]*gts.Node{}
 	tsDefBodies(root, lang, src, spec, func(name string, def, body *gts.Node) {
 		k := fnKey{path, int(body.StartByte())}
 		params := tsParamNames(def, lang, src, spec.paramName)
 		defParams[k.off] = params
+		bodies[k.off] = body
 		s.defs = append(s.defs, tsFnDef{key: k, name: name, params: params, file: fileStem(path), class: enclosingClassName(def, lang, src)})
 	})
 
@@ -287,7 +295,7 @@ func summarizeTS(path string, root *gts.Node, lang *gts.Language, src []byte, sp
 			if call == nil {
 				call = args
 			}
-			c := tsCall{path: path, callee: fn.Text(src)}
+			c := tsCall{path: path, span: [2]uint32{call.StartByte(), call.EndByte()}, callee: fn.Text(src)}
 			if recv != nil {
 				c.recv = recv.Text(src)
 			}
@@ -304,7 +312,7 @@ func summarizeTS(path string, root *gts.Node, lang *gts.Language, src []byte, sp
 				if arg == nil {
 					break
 				}
-				var d argDep
+				d := argDep{calls: tsCallSpans(arg, lang)}
 				for mode, env := range []bool{false, true} {
 					envTaintSources = env
 					var base map[string]bool
@@ -327,23 +335,135 @@ func summarizeTS(path string, root *gts.Node, lang *gts.Language, src []byte, sp
 			s.calls = append(s.calls, c)
 		}
 	}
+	for i := range s.defs {
+		body := bodies[s.defs[i].key.off]
+		e := envsFor(body)
+		for _, r := range tsReturnExprs(body, lang, spec.boundary) {
+			for mode, env := range []bool{false, true} {
+				envTaintSources = env
+				if spec.exprTainted(r, lang, src, e.base[mode]) {
+					s.defs[i].ret[mode] = true
+				}
+			}
+			envTaintSources = true
+			s.defs[i].retCalls = append(s.defs[i].retCalls, tsCallSpans(r, lang)...)
+		}
+	}
 	return s
 }
 
+// tsCallTypes are the call node types across the tree-sitter grammars.
+var tsCallTypes = map[string]bool{
+	"call_expression": true, "call": true, "function_call_expression": true, "member_call_expression": true,
+	"scoped_call_expression": true, "nullsafe_member_call_expression": true, "method_invocation": true,
+}
+
+// tsCallSpans lists the spans of the calls in n.
+func tsCallSpans(n *gts.Node, lang *gts.Language) [][2]uint32 {
+	var out [][2]uint32
+	var walk func(*gts.Node)
+	walk = func(c *gts.Node) {
+		if tsCallTypes[c.Type(lang)] {
+			out = append(out, [2]uint32{c.StartByte(), c.EndByte()})
+		}
+		for _, ch := range c.Children() {
+			walk(ch)
+		}
+	}
+	walk(n)
+	return out
+}
+
+// tsReturnExprs lists the values a function body returns: each return
+// statement's expression, or an arrow function's expression body.
+func tsReturnExprs(body *gts.Node, lang *gts.Language, boundary map[string]bool) []*gts.Node {
+	switch body.Type(lang) {
+	case "statement_block", "block", "compound_statement", "body_statement", "constructor_body":
+	default:
+		return []*gts.Node{body}
+	}
+	var out []*gts.Node
+	tsWalkWithinScope(body, lang, boundary, func(n *gts.Node) {
+		switch n.Type(lang) {
+		case "return_statement", "return":
+			if n.NamedChildCount() > 0 {
+				out = append(out, n.NamedChild(0))
+			}
+		}
+	})
+	return out
+}
+
+// callSite is one call in one file.
+type callSite struct {
+	path string
+	span [2]uint32
+}
+
+// callReturns knows, per env mode, which call sites return tainted data.
+type callReturns struct {
+	targets map[callSite]fnKey
+	ret     [2]map[fnKey]bool
+}
+
+func (r callReturns) site(mode int, s callSite) bool {
+	k, ok := r.targets[s]
+	return ok && r.ret[mode][k]
+}
+
+func (r callReturns) any(mode int, path string, spans [][2]uint32) bool {
+	for _, sp := range spans {
+		if r.site(mode, callSite{path, sp}) {
+			return true
+		}
+	}
+	return false
+}
+
+// returnFixpoint decides which functions return tainted data: directly, or
+// by returning the result of a call to one that does.
+func returnFixpoint(defs []tsFnDef, targets map[callSite]fnKey) callReturns {
+	r := callReturns{targets: targets}
+	for mode := range r.ret {
+		ret := map[fnKey]bool{}
+		for _, d := range defs {
+			if d.ret[mode] {
+				ret[d.key] = true
+			}
+		}
+		r.ret[mode] = ret
+		for round := 0; round < seedRounds; round++ {
+			changed := false
+			for _, d := range defs {
+				if !ret[d.key] && r.any(mode, d.key.path, d.retCalls) {
+					ret[d.key] = true
+					changed = true
+				}
+			}
+			if !changed {
+				break
+			}
+		}
+	}
+	return r
+}
+
 // tsEdges resolves the call sites of one language family into edges.
-func tsEdges(sums []tsSummary, spec *tsLangSpec, params map[fnKey][]string) []callEdge {
+func tsEdges(sums []tsSummary, spec *tsLangSpec, params map[fnKey][]string, targets map[callSite]fnKey, defs *[]tsFnDef) []callEdge {
 	reg := map[string][]tsFnDef{}
 	for _, s := range sums {
 		for _, d := range s.defs {
 			reg[d.name] = append(reg[d.name], d)
 			params[d.key] = d.params
+			*defs = append(*defs, d)
 		}
 	}
 	var edges []callEdge
 	for _, s := range sums {
 		for _, c := range s.calls {
 			if d, off, ok := resolveTSCall(c, reg[c.callee], spec); ok {
-				edges = append(edges, callEdge{caller: c.caller, callee: d.key, offset: off, args: c.args})
+				edges = append(edges, callEdge{path: c.path, caller: c.caller, callee: d.key, offset: off, args: c.args})
+				targets[callSite{c.path, c.span}] = d.key
 			}
 		}
 	}

@@ -28,6 +28,7 @@ type javaRule struct {
 var javaRules = []javaRule{
 	{"java-hardcoded-secret", "MEDIUM", checkJavaHardcodedSecret},
 	{"java-command-injection", "HIGH", checkJavaCommandInjection},
+	{"java-xss", "HIGH", checkJavaXSS},
 	{"java-sql-injection", "HIGH", checkJavaSQLInjection},
 	{"java-weak-hash", "LOW", checkJavaWeakHash},
 	{"java-weak-cipher", "MEDIUM", checkJavaWeakCipher},
@@ -290,7 +291,12 @@ func javaExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string
 	if n == nil {
 		return false
 	}
-	if javaRootedAtRequest(n, src) || javaIsEnvSource(n, src) {
+	if n.Type(javaLang) == "method_invocation" {
+		if name := n.ChildByFieldName("name", javaLang); name != nil && javaSanitizers[string(name.Text(src))] {
+			return false
+		}
+	}
+	if javaRootedAtRequest(n, src) || javaIsEnvSource(n, src) || tsCallReturnsTaint(n, lang) {
 		return true
 	}
 	switch n.Type(javaLang) {
@@ -303,6 +309,10 @@ func javaExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string
 		}
 		return javaExprTainted(n.ChildByFieldName("left", javaLang), lang, src, env) || javaExprTainted(n.ChildByFieldName("right", javaLang), lang, src, env)
 	case "method_invocation":
+		// A method of a tainted value returns it in some form: name.trim().
+		if obj := n.ChildByFieldName("object", javaLang); obj != nil && javaExprTainted(obj, lang, src, env) {
+			return true
+		}
 		args := n.ChildByFieldName("arguments", javaLang)
 		if args == nil {
 			return false
@@ -667,4 +677,32 @@ func javaCapMap(m gts.QueryMatch) map[string]*gts.Node {
 		out[c.Name] = c.Node
 	}
 	return out
+}
+
+var javaWriterQuery = mustJavaQuery(`(method_invocation object: (_) @obj name: (identifier) @m arguments: (argument_list . (_) @arg) (#any-of? @m "write" "print" "println" "append" "printf" "format")) @call`)
+
+// checkJavaXSS flags request input written to a servlet response.
+func checkJavaXSS(root *gts.Node, src []byte, path string) []model.Issue {
+	var issues []model.Issue
+	for _, m := range javaWriterQuery.ExecuteNode(root, javaLang, src) {
+		caps := javaCapMap(m)
+		obj := string(caps["obj"].Text(src))
+		if !strings.Contains(obj, "getWriter()") && !strings.Contains(obj, "getOutputStream()") {
+			continue
+		}
+		if javaTaintedArg(caps["arg"], src) {
+			issues = append(issues, javaIssueAt("java-xss", "HIGH", path, "Request input written into the response",
+				obj+"."+string(caps["m"].Text(src))+"() writes request input into the response unescaped, which allows XSS; encode it for HTML (e.g. OWASP Encoder's Encode.forHtml) or use an escaping template",
+				caps["call"]))
+		}
+	}
+	return issues
+}
+
+// javaSanitizers return a value that's safe whatever their input.
+var javaSanitizers = map[string]bool{
+	"parseInt": true, "parseLong": true, "parseDouble": true, "length": true, "size": true,
+	"isEmpty": true, "equals": true, "equalsIgnoreCase": true, "contains": true, "startsWith": true, "endsWith": true,
+	"forHtml": true, "forHtmlAttribute": true, "forJavaScript": true, "forUriComponent": true, "escapeHtml4": true,
+	"escapeHtml": true, "htmlEscape": true, "hashCode": true,
 }

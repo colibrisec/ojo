@@ -37,6 +37,7 @@ Available Commands:
   fs          Scan a filesystem path for vulnerabilities, secrets, and misconfiguration
   help        Help about any command
   image       Scan a container image for vulnerable packages, secrets, and signatures
+  review      Record decisions about findings in .ojo/reviews.yaml
   sbom        Scan the packages listed in a CycloneDX or SPDX SBOM for vulnerabilities
 
 Flags:
@@ -69,17 +70,20 @@ Flags:
   -f, --format string              output format: table, json, sbom, spdx, sarif, vex (default "table")
   -g, --gitlab                     write GitLab-compatible security reports (gl-dependency-scanning-report.json, gl-sast-report.json, gl-secret-detection-report.json, gl-sbom-report.cdx.json) instead of -f/--format output; runs the vuln, secret, misconfig, and sast scanners, plus quality (and gl-code-quality-report.json) when --scanners or .ojo.yaml includes it
   -h, --help                       help for fs
+      --hotspots                   with --scanners sast, also report security hotspots: code a person should review (weak random numbers, clear-text URLs, debug mode, world-writable files, disabled CSRF protection); also hotspots: true in .ojo.yaml
       --ignore-file string         path to a .ojoignore file (default: .ojoignore in the current directory, if present)
       --kev                        flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code
       --no-license-lookup          don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
       --offline                    match against the local database written by 'ojo db update' and make no network requests (license, CocoaPods and KEV lookups use local data only)
       --respect-gitignore          skip untracked files that git ignores (e.g. build output, coverage reports); no effect outside a git repository
+      --reviews-file string        path to the reviews file (default: .ojo/reviews.yaml, or reviews: in .ojo.yaml); see ojo review
       --rules-dir string           directory of custom *.yaml SAST rules (default: <path>/.ojo/rules, if present); runs alongside --scanners sast
       --sarif-omit-suppressed      omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
       --scanners string            comma-separated scanners to run: vuln, secret, misconfig, sast, quality, license (default "vuln")
       --secret-git-history         also scan git commit history (current branch) for secrets that were committed and later removed; requires root to be a git repository
       --secret-rules-file string   path to a YAML file of additional secret rules (same shape as the built-in rules), run alongside --scanners secret
       --vex-file string            path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
+      --write-baseline             record every current finding in the quality gate's baseline (gate.baseline in .ojo.yaml, default .ojo/baseline.json), so the gate counts only new ones
 ```
 
 `path` defaults to `.` (the current directory) if omitted.
@@ -192,11 +196,13 @@ Flags:
       --no-license-lookup                       don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
       --offline                                 match against the local database written by 'ojo db update' and make no network requests (license, CocoaPods and KEV lookups use local data only)
       --platform string                         image platform to pull as os/arch, e.g. linux/arm64 (default: linux/amd64)
+      --reviews-file string                     path to the reviews file (default: .ojo/reviews.yaml, or reviews: in .ojo.yaml); see ojo review
       --sarif-omit-suppressed                   omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
       --scanners string                         comma-separated scanners to run: vuln, license, secret, signature (default "vuln")
       --secret-rules-file string                path to a YAML file of additional secret rules (same shape as the built-in set), run alongside --scanners secret
       --signature-key string                    with --scanners signature: path to a PEM public key the image must be signed with (cosign sign --key); default is keyless Sigstore verification
       --vex-file string                         path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
+      --write-baseline                          record every current finding in the quality gate's baseline (gate.baseline in .ojo.yaml, default .ojo/baseline.json), so the gate counts only new ones
 ```
 
 `ref` is required — any reference `docker pull` would accept (`nginx:1.25`, `myregistry.example.com/app:latest`, `python@sha256:...`).
@@ -224,9 +230,11 @@ Flags:
       --kev                        flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code
       --no-license-lookup          don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
       --offline                    match against the local database written by 'ojo db update' and make no network requests (license, CocoaPods and KEV lookups use local data only)
+      --reviews-file string        path to the reviews file (default: .ojo/reviews.yaml, or reviews: in .ojo.yaml); see ojo review
       --sarif-omit-suppressed      omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
       --scanners string            comma-separated scanners to run: vuln, license (default "vuln")
       --vex-file string            path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
+      --write-baseline             record every current finding in the quality gate's baseline (gate.baseline in .ojo.yaml, default .ojo/baseline.json), so the gate counts only new ones
 ```
 
 Reads a CycloneDX (JSON or XML) or SPDX 2.x JSON SBOM and checks the packages it lists, the same way `ojo image` checks an image's packages. See [SBOM target](../guide/target/sbom.md) for how entries are matched and what gets skipped. With `-f sbom` or `-f spdx` it converts the SBOM instead of scanning it.
@@ -268,6 +276,40 @@ Flags:
 ```
 
 Lists each downloaded ecosystem and when it was last updated, marking data older than a week as stale.
+
+## `ojo review set`
+
+```
+Usage:
+  ojo review set <fingerprint> [flags]
+
+Examples:
+  ojo review set 3f9a1c2e7b5d0a44 --status safe --comment "token only seeds a UI animation"
+  ojo review set 8c2e01d94fa3b6e7 --status accepted --comment "fixed in the 2.0 rewrite" --expires 2027-03-01
+
+Flags:
+      --comment string    why (required)
+      --expires string    YYYY-MM-DD after which the review stops applying
+      --file string       reviews file (default .ojo/reviews.yaml)
+  -h, --help              help for set
+      --path string       the finding's file, for readers of the file
+      --reviewer string   who decided (default: git config user.name, or $USER)
+      --rule string       the finding's rule or vulnerability ID, for readers of the file
+      --status string     safe, false-positive, accepted or acknowledged
+```
+
+Records a decision about a finding in `.ojo/reviews.yaml`. See [Reviews and Quality Gate](../guide/review.md).
+
+## `ojo review list`
+
+```
+Usage:
+  ojo review list [flags]
+
+Flags:
+      --file string   reviews file (default .ojo/reviews.yaml)
+  -h, --help          help for list
+```
 
 ## Config file
 

@@ -9,6 +9,11 @@ import "strings"
 var sastLangPrefixes = []string{"go-", "java-", "js-", "php-", "py-", "ruby-"}
 
 var categoryCWEs = map[string][]string{
+	"hotspot-weak-random":             {"CWE-338"},
+	"hotspot-cleartext-url":           {"CWE-319"},
+	"hotspot-debug-mode":              {"CWE-489", "CWE-215"},
+	"hotspot-file-permissions":        {"CWE-732"},
+	"hotspot-csrf-disabled":           {"CWE-352"},
 	"hardcoded-secret":                {"CWE-798"},
 	"command-injection":               {"CWE-78"},
 	"sql-injection":                   {"CWE-89"},
@@ -45,6 +50,9 @@ var categoryCWEs = map[string][]string{
 	"yaml-unsafe-load":                {"CWE-502"},
 	"dom-xss-innerhtml":               {"CWE-79"},
 	"dom-xss":                         {"CWE-79"},
+	"reflected-xss":                   {"CWE-79"},
+	"angular-bypass-sanitizer":        {"CWE-79"},
+	"xss":                             {"CWE-79"},
 	"react-dangerously-set-innerhtml": {"CWE-79"},
 	"mass-assignment":                 {"CWE-915"},
 	"preg-replace-eval-modifier":      {"CWE-95"},

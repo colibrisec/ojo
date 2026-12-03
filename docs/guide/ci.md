@@ -18,7 +18,7 @@ fail-on: high        # exit 1 only on HIGH or CRITICAL
 | `--fail-on high` | Only HIGH and CRITICAL fail it; lower ones are still reported |
 | `--fail-on none` | Report only, never fail |
 
-Accept reviewed findings in `.ojoignore` (rule ID, path glob, reason, optional `expires:` date) rather than lowering the threshold. Suppressed findings don't count toward the exit code. See [Configuration: `.ojoignore`](configuration.md).
+For per-finding decisions and a gate that counts only new findings, see [Reviews and Quality Gate](review.md). Accept reviewed findings in `.ojoignore` (rule ID, path glob, reason, optional `expires:` date) rather than lowering the threshold. Suppressed findings don't count toward the exit code. See [Configuration: `.ojoignore`](configuration.md).
 
 A scan that can't run (bad flag, registry or OSV.dev unreachable) also exits `1`, so a broken scan fails the job rather than passing silently.
 

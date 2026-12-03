@@ -29,6 +29,7 @@ var rubyRules = []rubyRule{
 	{"ruby-hardcoded-secret", "MEDIUM", checkRubyHardcodedSecret},
 	{"ruby-eval-detected", "HIGH", checkRubyEvalDetected},
 	{"ruby-command-injection", "HIGH", checkRubyCommandInjection},
+	{"ruby-xss", "HIGH", checkRubyXSS},
 	{"ruby-sql-injection", "HIGH", checkRubySQLInjection},
 	{"ruby-weak-hash", "LOW", checkRubyWeakHash},
 	{"ruby-weak-cipher", "MEDIUM", checkRubyWeakCipher},
@@ -333,7 +334,7 @@ func rubyExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string
 	if n == nil {
 		return false
 	}
-	if rubyRootedAtParams(n, src) || rubyIsEnvSource(n, src) {
+	if rubyRootedAtParams(n, src) || rubyIsEnvSource(n, src) || tsCallReturnsTaint(n, lang) {
 		return true
 	}
 	switch n.Type(rubyLang) {
@@ -356,6 +357,14 @@ func rubyExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string
 		}
 		return false
 	case "call":
+		meth := n.ChildByFieldName("method", rubyLang)
+		if meth != nil && rubySanitizers[string(meth.Text(src))] {
+			return false
+		}
+		// A method of a tainted value returns it in some form: name.strip.
+		if recv := n.ChildByFieldName("receiver", rubyLang); recv != nil && rubyExprTainted(recv, lang, src, env) {
+			return true
+		}
 		args := n.ChildByFieldName("arguments", rubyLang)
 		if args == nil {
 			return false
@@ -366,9 +375,24 @@ func rubyExprTainted(n *gts.Node, lang *gts.Language, src []byte, env map[string
 			}
 		}
 		return false
+	case "element_reference", "parenthesized_statements", "interpolation":
+		return n.NamedChildCount() > 0 && rubyExprTainted(n.NamedChild(0), lang, src, env)
+	case "conditional":
+		for i := 1; i < n.NamedChildCount(); i++ {
+			if rubyExprTainted(n.NamedChild(i), lang, src, env) {
+				return true
+			}
+		}
+		return false
 	default:
 		return false
 	}
+}
+
+// rubySanitizers return a value that's safe whatever their input.
+var rubySanitizers = map[string]bool{
+	"to_i": true, "to_f": true, "length": true, "size": true, "count": true, "present?": true, "blank?": true,
+	"nil?": true, "empty?": true, "html_escape": true, "h": true, "escape": true, "shellescape": true, "sanitize": true,
 }
 
 // rubyTaintedArg reports whether arg evaluates from tainted input, tracking
@@ -754,4 +778,32 @@ func rubyCapMap(m gts.QueryMatch) map[string]*gts.Node {
 		out[c.Name] = c.Node
 	}
 	return out
+}
+
+var (
+	rubyRawQuery      = mustRubyQuery(`(call method: (identifier) @m arguments: (argument_list . (_) @arg) (#eq? @m "raw")) @call`)
+	rubyHTMLSafeQuery = mustRubyQuery(`(call receiver: (_) @arg method: (identifier) @m (#eq? @m "html_safe")) @call`)
+	rubyRenderQuery   = mustRubyQuery(`(call method: (identifier) @m arguments: (argument_list (pair key: (hash_key_symbol) @k value: (_) @arg)) (#eq? @m "render") (#any-of? @k "html" "inline")) @call`)
+)
+
+// checkRubyXSS flags request input that skips Rails' escaping: raw(),
+// .html_safe, and render html:/inline:.
+func checkRubyXSS(root *gts.Node, src []byte, path string) []model.Issue {
+	var issues []model.Issue
+	for _, q := range []*gts.Query{rubyRawQuery, rubyHTMLSafeQuery, rubyRenderQuery} {
+		for _, m := range q.ExecuteNode(root, rubyLang, src) {
+			caps := rubyCapMap(m)
+			if !rubyTaintedArg(caps["arg"], src) {
+				continue
+			}
+			how := string(caps["m"].Text(src))
+			if k := caps["k"]; k != nil {
+				how += " " + string(k.Text(src)) + ":"
+			}
+			issues = append(issues, rubyIssueAt("ruby-xss", "HIGH", path, "Request input marked safe as HTML",
+				how+" outputs request input without Rails' HTML escaping, which allows XSS; let the view escape it, or sanitize it first",
+				caps["call"]))
+		}
+	}
+	return issues
 }

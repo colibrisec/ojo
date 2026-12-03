@@ -11,7 +11,6 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 
 	"github.com/colibrisec/ojo/internal/model"
-	"github.com/colibrisec/ojo/internal/walk"
 )
 
 // SonarQube's own S1135 (TODO)/S1134 (FIXME) rules, generalized to the four
@@ -69,7 +68,7 @@ func scanTSFileTODOs(path string, lang *gts.Language, isComment func(string) boo
 
 func scanTODOComments(root string) ([]model.Issue, error) {
 	var issues []model.Issue
-	err := walk.Walk(root, func(path string, d fs.DirEntry) error {
+	err := walkSource(root, func(path string, d fs.DirEntry) error {
 		switch {
 		case strings.HasSuffix(path, ".go"):
 			fset := token.NewFileSet()

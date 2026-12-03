@@ -78,6 +78,7 @@ func newIssue(id, severity, file string, line int, title, message string) model.
 		File:     file,
 		Line:     line,
 		Message:  message,
+		Category: model.CategoryCodeSmell,
 	}
 }
 
@@ -102,6 +103,12 @@ func Scan(root string, th Thresholds) ([]model.Issue, error) {
 		return nil, err
 	}
 	issues = append(issues, dupIssues...)
+
+	smellIssues, err := scanSmells(root)
+	if err != nil {
+		return nil, err
+	}
+	issues = append(issues, smellIssues...)
 
 	todoIssues, err := scanTODOComments(root)
 	if err != nil {

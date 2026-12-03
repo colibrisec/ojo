@@ -53,11 +53,11 @@ What ojo can actually scan today.
 | Language | Status |
 |---|---|
 | Go | ✅ (`go/ast`-based, 19 rules) |
-| Python | ✅ (`gotreesitter`-based, 28 rules) |
-| JavaScript / TypeScript / TSX | ✅ (`gotreesitter`-based, 24 rules; `.js`/`.jsx`/`.mjs`/`.cjs`/`.ts`/`.mts`/`.cts`/`.tsx`) |
-| PHP | ✅ (`gotreesitter`-based, 25 rules) |
-| Ruby | ✅ (`gotreesitter`-based, 24 rules) |
-| Java | ✅ (`gotreesitter`-based, 23 rules) |
+| Python | ✅ (`gotreesitter`-based, 29 rules) |
+| JavaScript / TypeScript / TSX | ✅ (`gotreesitter`-based, 27 rules; `.js`/`.jsx`/`.mjs`/`.cjs`/`.ts`/`.mts`/`.cts`/`.tsx`) |
+| PHP | ✅ (`gotreesitter`-based, 26 rules) |
+| Ruby | ✅ (`gotreesitter`-based, 25 rules) |
+| Java | ✅ (`gotreesitter`-based, 24 rules) |
 | Everything else | ❌ — see [SAST scanner](../guide/scanner/sast.md) for why |
 
 Custom rules (`--rules-dir`) are supported for every language above except Go.
