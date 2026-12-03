@@ -25,6 +25,7 @@ func sbomCmd() *cobra.Command {
 	var noLicenseLookup bool
 	var off offlineOpts
 	var rev reviewOpts
+	var sev severityOpts
 	var scanners string
 	var failOn string
 
@@ -45,6 +46,9 @@ func sbomCmd() *cobra.Command {
 			}
 			failOnLevel, err := resolveFailOn(failOn, cmd.Flags().Changed("fail-on"), cfg.FailOn)
 			if err != nil {
+				return err
+			}
+			if err := sev.resolve(cmd, cfg.Severity); err != nil {
 				return err
 			}
 			if cfg.Format != "" && !cmd.Flags().Changed("format") {
@@ -88,7 +92,7 @@ func sbomCmd() *cobra.Command {
 			}
 			return writeFindings(cmd, fmt.Sprintf("%s (%s)", path, res.Format), findings, issues, findingsOutput{
 				format: format, ignoreFile: ignoreFile, vexFile: vexFile, kev: kevFlag, sarifOmitSuppressed: sarifOmitSuppressed, failOn: failOnLevel, offline: off.offline,
-				failOnSet: cmd.Flags().Changed("fail-on") || cfg.FailOn != "", cfg: cfg, rev: &rev,
+				failOnSet: cmd.Flags().Changed("fail-on") || cfg.FailOn != "", cfg: cfg, rev: &rev, sev: &sev,
 			})
 		},
 	}
@@ -96,6 +100,7 @@ func sbomCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&format, "format", "f", "table", "output format: table, json, sbom, spdx, sarif, vex (sbom and spdx convert the input)")
 	cmd.Flags().StringVar(&scanners, "scanners", "vuln", "comma-separated scanners to run: vuln, license")
 	cmd.Flags().StringVar(&failOn, "fail-on", "any", failOnUsage)
+	sev.register(cmd)
 	cmd.Flags().BoolVar(&noLicenseLookup, "no-license-lookup", false, noLicenseLookupUsage)
 	off.register(cmd)
 	rev.register(cmd)

@@ -17,6 +17,7 @@ fail-on: high
 | `scanners` | `--scanners` | `ojo fs` only |
 | `format` | `-f`/`--format` | every command |
 | `fail-on` | `--fail-on` | every command |
+| `severity` | `--severity` | every command; a list such as `[critical, high]`, see [Filtering by severity](#filtering-by-severity) |
 | `quality` | — | `ojo fs`; the quality scanner's thresholds, see [Code Quality](scanner/quality.md#rules) |
 | `license` | — | `ojo fs`; the license scanner's policy, see [License](scanner/license.md#policy) |
 | `reviews` | `--reviews-file` | every command; where review decisions are kept (default `.ojo/reviews.yaml`), see [Reviews and Quality Gate](review.md) |
@@ -34,6 +35,23 @@ $ ojo fs --config ci/.ojo.yaml .
 ```
 
 A missing default `.ojo.yaml` is not an error — it just means no overrides. An explicit `--config path` that doesn't exist *is* an error (almost certainly a typo), and so is an unrecognized key in the file.
+
+## Filtering by severity
+
+`--severity` limits the report to the severities you list, comma-separated:
+
+```console
+$ ojo fs --scanners vuln,sast --severity critical .        # only CRITICAL
+$ ojo image --severity critical,high ubuntu:24.04          # CRITICAL and HIGH
+```
+
+Accepted values are `critical`, `high`, `medium`, `low`, `info` and `unknown` (case doesn't matter; `moderate` counts as `medium`). `unknown` selects findings with no severity. In `.ojo.yaml`, use a list:
+
+```yaml
+severity: [critical, high]
+```
+
+Filtered-out findings are dropped before anything else runs, so they don't appear in any output format and don't count toward `--fail-on` or the [quality gate](review.md#quality-gate). To keep the full report but fail only on serious findings, use `--fail-on` instead.
 
 ## Risk acceptance (`.ojoignore`)
 

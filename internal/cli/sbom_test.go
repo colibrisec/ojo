@@ -94,3 +94,23 @@ func TestFsCmd_SPDXFormat(t *testing.T) {
 		t.Errorf("got %q", out)
 	}
 }
+
+func TestSBOMCmd_Severity(t *testing.T) {
+	path := writeSBOM(t, testCycloneDX)
+	old := osvScan
+	osvScan = func(_ context.Context, pkgs []model.Package) ([]model.Finding, error) {
+		return []model.Finding{{Package: pkgs[0], Vulns: []model.Vulnerability{{ID: "CVE-2022-28346", Severity: "CRITICAL"}, {ID: "CVE-2021-0001", Severity: "LOW"}}}}, nil
+	}
+	t.Cleanup(func() { osvScan = old })
+
+	out, err := runSBOM(t, path, "--severity", "low")
+	if !errors.Is(err, ErrFindingsFound) {
+		t.Fatalf("expected ErrFindingsFound, got %v", err)
+	}
+	if strings.Contains(out, "CVE-2022-28346") || !strings.Contains(out, "CVE-2021-0001") {
+		t.Errorf("expected only the LOW finding, got %q", out)
+	}
+	if _, err := runSBOM(t, path, "--severity", "high"); err != nil {
+		t.Errorf("--severity high: expected exit 0, got %v", err)
+	}
+}
