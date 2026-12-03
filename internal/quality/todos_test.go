@@ -3,6 +3,7 @@ package quality
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +55,20 @@ func TestScanTODOCommentsIgnoresNonCommentText(t *testing.T) {
 	}
 	if len(issues) != 0 {
 		t.Errorf("expected no quality-todo-comment issues (TODO is inside a string literal, not a comment; 'hackathon' isn't a standalone HACK marker), got %+v", issues)
+	}
+}
+
+func TestTODOsReportedOnTheirOwnLine(t *testing.T) {
+	dir := t.TempDir()
+	src := "<?php\n/**\n * Loads things.\n *\n * @todo cache this\n * FIXME: and this\n */\nfunction f() {}\n"
+	if err := os.WriteFile(filepath.Join(dir, "a.php"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	issues, err := scanTODOComments(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(issues) != 2 || issues[0].Line != 5 || issues[1].Line != 6 || !strings.Contains(issues[0].Message, "@todo cache this") {
+		t.Errorf("got %+v", issues)
 	}
 }

@@ -65,3 +65,33 @@ func hotspotsEqual(t *testing.T, got, want []string) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestHotspotsSonarAlignment(t *testing.T) {
+	files := map[string]string{
+		"u.php": "<?php\n" +
+			"shuffle($a); $k = array_rand($a); $id = uniqid();\n" + // 2: not flagged
+			"$_SESSION['csrf_token'] = md5(uniqid());\n" + // 3: a secret
+			"$sql = 'ORDER BY rand()';\n" + // 4: SQL text, not a call
+			"$url = 'http://' . $host;\n" + // 5
+			"echo '<a href=\"http://docs.partner.com\">docs</a>';\n" + // 6: a link in markup
+			"$u = \"http://{$host}/x\";\n" + // 7: interpolated host
+			"chmod($f, 0644);\n" + // 8: others can read
+			"chmod($f, 0750);\n" + // 9: owner and group only
+			"$p = \"https://ok.partner.com\"; $q = 'http://legacy.partner.com';\n" + // 10
+			"if (stripos($u, 'http://') === 0) { $u = str_replace('http://', '', $u); }\n", // 11: comparing, not sending
+		"cmd/LoadTest.php":    "<?php\n$n = rand(1, 9);\n",
+		"cmd/RealTest.php":    "<?php\nclass RealTest extends TestCase { function t() { $n = rand(1, 9); } }\n",
+		"tests/OtherTest.php": "<?php\n$n = rand(1, 9);\n",
+		"p.py":                "import os\nos.chmod(p, 0o755)\nos.chmod(p, 0o700)\n",
+	}
+	Hotspots = true
+	defer func() { Hotspots = false }()
+	hotspotsEqual(t, onlyHotspots(scanFindings(t, files, "")), []string{
+		"LoadTest.php:2 php-hotspot-weak-random LOW",
+		"p.py:2 py-hotspot-file-permissions LOW",
+		"u.php:10 php-hotspot-cleartext-url LOW",
+		"u.php:3 php-hotspot-weak-random LOW",
+		"u.php:5 php-hotspot-cleartext-url LOW",
+		"u.php:8 php-hotspot-file-permissions LOW",
+	})
+}

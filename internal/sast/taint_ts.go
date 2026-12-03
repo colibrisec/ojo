@@ -223,23 +223,7 @@ func tsDestructure(n *gts.Node, lang *gts.Language, src []byte) ([]string, *gts.
 // assignment it's the value of. It walks down from the file's root, since
 // a captured node's parent links can stop short.
 func tsEnclosingFunc(n *gts.Node, lang *gts.Language, boundary map[string]bool) (fn, holder *gts.Node) {
-	if tsCurrentRoot == nil {
-		return nil, nil
-	}
-	start, end := n.StartByte(), n.EndByte()
-	var path []*gts.Node
-	for node := tsCurrentRoot; node != nil; {
-		path = append(path, node)
-		var next *gts.Node
-		for i := 0; i < node.ChildCount(); i++ {
-			c := node.Child(i)
-			if c != nil && c.StartByte() <= start && end <= c.EndByte() && (c.StartByte() != start || c.EndByte() != end) {
-				next = c
-				break
-			}
-		}
-		node = next
-	}
+	path := tsAncestors(n)
 	for i := len(path) - 1; i >= 0; i-- {
 		if boundary[path[i].Type(lang)] {
 			for j := i - 1; j >= 0; j-- {
@@ -255,6 +239,30 @@ func tsEnclosingFunc(n *gts.Node, lang *gts.Language, boundary map[string]bool) 
 		}
 	}
 	return nil, nil
+}
+
+// tsAncestors returns the nodes enclosing n, outermost first. It walks
+// down from the file's root, since a captured node's parent links can
+// stop short.
+func tsAncestors(n *gts.Node) []*gts.Node {
+	if tsCurrentRoot == nil {
+		return nil
+	}
+	start, end := n.StartByte(), n.EndByte()
+	var path []*gts.Node
+	for node := tsCurrentRoot; node != nil; {
+		path = append(path, node)
+		var next *gts.Node
+		for i := 0; i < node.ChildCount(); i++ {
+			c := node.Child(i)
+			if c != nil && c.StartByte() <= start && end <= c.EndByte() && (c.StartByte() != start || c.EndByte() != end) {
+				next = c
+				break
+			}
+		}
+		node = next
+	}
+	return path
 }
 
 // tsAugmented returns the variable and right-hand side of a compound

@@ -74,7 +74,7 @@ func Scan(root string) ([]model.Issue, error) {
 			}
 			return nil
 		}
-		test := isTestFile(relToRoot(root, path))
+		test := isTestSource(relToRoot(root, path), path)
 		if strings.HasSuffix(path, ".go") {
 			fset := token.NewFileSet()
 			f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)

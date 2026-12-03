@@ -59,3 +59,49 @@ func TestSmells(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestSmellsPHPBindings(t *testing.T) {
+	got := smellFindings(t, map[string]string{
+		"loops.php": `<?php
+function f($rows, $pairs) {
+    foreach ($rows as $key => $row) {
+        echo $row;
+    }
+    foreach ($rows as $unusedRow) {
+        echo 1;
+    }
+    foreach ($rows as $i => &$ref) {
+        $ref['seen'] = $i;
+    }
+    list($id, $name) = $pairs;
+    [$a, $b] = $pairs;
+    echo $id . $a;
+    $table = 'people';
+    $filter = 'x';
+    $cb = function ($v) use ($table, $filter) { return $v . $table; };
+    $kept = 1;
+    $dropped = 2;
+    return compact('kept', 'cb');
+}
+function g($name) {
+    $x = 1;
+    return compact($name);
+}
+`,
+		"cmd/LoadTest.php":    "<?php\nfunction run() { $unused = 1; }\n",
+		"cmd/RealTest.php":    "<?php\nclass RealTest extends TestCase { function t() { $unused = 1; } }\n",
+		"tests/OtherTest.php": "<?php\nfunction run() { $unused = 1; }\n",
+	})
+	want := []string{
+		"cmd/LoadTest.php:2 unused-variable",
+		"loops.php:12 unused-variable", // $name
+		"loops.php:13 unused-variable", // $b
+		"loops.php:17 unused-variable", // $filter, unused in the closure
+		"loops.php:19 unused-variable", // $dropped
+		"loops.php:3 unused-variable",  // $key
+		"loops.php:6 unused-variable",  // $unusedRow
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

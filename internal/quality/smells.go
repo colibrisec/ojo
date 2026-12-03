@@ -29,6 +29,21 @@ const (
 
 var smellTestFileRe = regexp.MustCompile(`(?i)(^|/)(tests?|testdata|fixtures|__tests__|spec|__mocks__)/|(_test\.go|_test\.py|^test_.*\.py|\.(test|spec)\.[jt]sx?|_spec\.rb|_test\.rb|Tests?\.java|IT\.java|Test\.php)$`)
 
+var (
+	smellTestDirRe  = regexp.MustCompile(`(?i)(^|/)(tests?|testdata|fixtures|__tests__|spec|__mocks__)/`)
+	phpTestMarkerRe = regexp.MustCompile(`\bTestCase\b|\bPHPUnit\b|\\test\\Unit\b|\bextends\s+Unit\b`)
+)
+
+// phpNamedLikeTest reports a PHP file named *Test.php, outside a test
+// directory, that isn't a test: console commands are often named FooTest.
+func phpNamedLikeTest(rel, path string) bool {
+	if !strings.HasSuffix(rel, ".php") || smellTestDirRe.MatchString(rel) {
+		return false
+	}
+	src, err := os.ReadFile(path)
+	return err == nil && !phpTestMarkerRe.Match(src)
+}
+
 type smellLang struct {
 	minChars  int // shortest literal worth reporting; SonarQube uses 10 for JS
 	lang      *gts.Language
@@ -37,6 +52,8 @@ type smellLang struct {
 	strings   map[string]bool // string literal node types
 	ident     map[string]bool // node types whose text names a variable
 	assign    func(n *gts.Node, lang *gts.Language, src []byte) (*gts.Node, bool)
+	bindings  func(n *gts.Node, lang *gts.Language, src []byte) []*gts.Node      // other variables n declares
+	nameReads func(n *gts.Node, lang *gts.Language, src []byte) ([]string, bool) // variables read by name; false if dynamic
 	generic   func(n *gts.Node, lang *gts.Language, src []byte) string
 	dynamicRe *regexp.Regexp // a body matching this reads variables by name
 }
@@ -144,7 +161,9 @@ var (
 			}
 			return ""
 		},
-		dynamicRe: regexp.MustCompile(`\b(compact|extract|get_defined_vars|eval)\s*\(|\$\$|\$\{`),
+		bindings:  phpBindings,
+		nameReads: phpCompactReads,
+		dynamicRe: regexp.MustCompile(`\b(extract|get_defined_vars|eval)\s*\(|\$\$|\$\{`),
 	}
 	smellRuby = smellLang{
 		lang: rubyLang, spec: rubySpec, prefix: "ruby",
@@ -215,6 +234,80 @@ var (
 	}
 )
 
+// phpBindings returns the variables a foreach or list() assigns.
+func phpBindings(n *gts.Node, lang *gts.Language, src []byte) []*gts.Node {
+	var out []*gts.Node
+	var add func(c *gts.Node)
+	add = func(c *gts.Node) {
+		switch c.Type(lang) {
+		case "variable_name":
+			if string(c.Text(src)) != "$this" {
+				out = append(out, c)
+			}
+		case "pair", "list_literal":
+			for _, cc := range c.Children() {
+				add(cc)
+			}
+		}
+	}
+	switch n.Type(lang) {
+	case "foreach_statement":
+		afterAs := false
+		for _, c := range n.Children() {
+			if c.Type(lang) == "as" {
+				afterAs = true
+			} else if afterAs && c.Type(lang) != "compound_statement" {
+				add(c)
+			}
+		}
+	case "assignment_expression":
+		if left := n.ChildByFieldName("left", lang); left != nil && left.Type(lang) == "list_literal" {
+			add(left)
+		}
+	}
+	return out
+}
+
+// phpCompactReads returns the variables compact('a', 'b') reads.
+func phpCompactReads(n *gts.Node, lang *gts.Language, src []byte) ([]string, bool) {
+	if n.Type(lang) != "function_call_expression" || childText(n, lang, "function", src) != "compact" {
+		return nil, true
+	}
+	args := n.ChildByFieldName("arguments", lang)
+	if args == nil {
+		return nil, true
+	}
+	var names []string
+	for i := 0; i < args.NamedChildCount(); i++ {
+		a := args.NamedChild(i)
+		if a.Type(lang) == "argument" && a.NamedChildCount() == 1 {
+			a = a.NamedChild(0)
+		}
+		if a.Type(lang) != "string" {
+			return nil, false
+		}
+		names = append(names, "$"+strings.Trim(string(a.Text(src)), `'"`))
+	}
+	return names, true
+}
+
+// phpClosureUses returns the variables an anonymous function captures by
+// value with use (...).
+func phpClosureUses(fn *gts.Node, lang *gts.Language) []*gts.Node {
+	var out []*gts.Node
+	for _, c := range fn.Children() {
+		if c.Type(lang) != "anonymous_function_use_clause" {
+			continue
+		}
+		for _, v := range c.Children() {
+			if v.Type(lang) == "variable_name" {
+				out = append(out, v)
+			}
+		}
+	}
+	return out
+}
+
 // literalValue returns a string literal's content, or false when it has
 // interpolation or is too short to matter.
 func literalValue(n *gts.Node, lang *gts.Language, src []byte, minChars int) (string, bool) {
@@ -269,7 +362,7 @@ func scanSmells(root string) ([]model.Issue, error) {
 	var issues []model.Issue
 	err := walkSource(root, func(path string, d fs.DirEntry) error {
 		rel, _ := filepath.Rel(root, path)
-		if smellTestFileRe.MatchString(filepath.ToSlash(rel)) {
+		if smellTestFileRe.MatchString(filepath.ToSlash(rel)) && !phpNamedLikeTest(filepath.ToSlash(rel), path) {
 			return nil
 		}
 		if strings.HasSuffix(path, ".go") {
@@ -366,20 +459,34 @@ func unusedLocals(path string, fn *gts.Node, sl *smellLang, src []byte) []model.
 	decls := map[string]*decl{}
 	var order []string
 	targets := map[[2]uint32]bool{}
+	declare := func(name *gts.Node) {
+		v := string(name.Text(src))
+		if strings.HasPrefix(strings.TrimPrefix(v, "$"), "_") {
+			return
+		}
+		if decls[v] == nil {
+			decls[v] = &decl{line: int(name.StartPoint().Row) + 1}
+			order = append(order, v)
+		}
+		decls[v].writes++
+		targets[[2]uint32{name.StartByte(), name.EndByte()}] = true
+	}
+	if fn.Type(sl.lang) == "anonymous_function" {
+		for _, v := range phpClosureUses(fn, sl.lang) {
+			declare(v)
+		}
+	}
 	var collect func(n *gts.Node)
 	collect = func(n *gts.Node) {
 		if n != body && sl.spec.funcTypes[n.Type(sl.lang)] {
 			return
 		}
 		if name, ok := sl.assign(n, sl.lang, src); ok {
-			v := string(name.Text(src))
-			if !strings.HasPrefix(strings.TrimPrefix(v, "$"), "_") {
-				if decls[v] == nil {
-					decls[v] = &decl{line: int(name.StartPoint().Row) + 1}
-					order = append(order, v)
-				}
-				decls[v].writes++
-				targets[[2]uint32{name.StartByte(), name.EndByte()}] = true
+			declare(name)
+		}
+		if sl.bindings != nil {
+			for _, name := range sl.bindings(n, sl.lang, src) {
+				declare(name)
 			}
 		}
 		for _, c := range n.Children() {
@@ -391,16 +498,27 @@ func unusedLocals(path string, fn *gts.Node, sl *smellLang, src []byte) []model.
 		return nil
 	}
 	reads := map[string]int{}
+	dynamic := false
 	var count func(n *gts.Node)
 	count = func(n *gts.Node) {
 		if sl.ident[n.Type(sl.lang)] && !targets[[2]uint32{n.StartByte(), n.EndByte()}] {
 			reads[string(n.Text(src))]++
+		}
+		if sl.nameReads != nil {
+			names, ok := sl.nameReads(n, sl.lang, src)
+			dynamic = dynamic || !ok
+			for _, v := range names {
+				reads[v]++
+			}
 		}
 		for _, c := range n.Children() {
 			count(c)
 		}
 	}
 	count(body)
+	if dynamic {
+		return nil
+	}
 	var issues []model.Issue
 	for _, v := range order {
 		if reads[v] == 0 {

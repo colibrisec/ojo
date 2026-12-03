@@ -293,6 +293,8 @@ func checkJSTLSVerifyDisabled(root *gts.Node, lang *gts.Language, src []byte, pa
 var innerHTMLAssignQuery = mustTriQuery(`(assignment_expression left: (member_expression property: (property_identifier) @prop) right: (_) @val (#any-of? @prop "innerHTML" "outerHTML")) @assign`)
 
 func checkJSDOMXSSInnerHTML(root *gts.Node, lang *gts.Language, src []byte, path string) []model.Issue {
+	jsRemoteOn = true
+	defer func() { jsRemoteOn = false }()
 	var issues []model.Issue
 	for _, m := range innerHTMLAssignQuery.forLang(lang).ExecuteNode(root, lang, src) {
 		caps := jsCapMap(m)
@@ -310,7 +312,7 @@ func checkJSDOMXSSInnerHTML(root *gts.Node, lang *gts.Language, src []byte, path
 var (
 	documentWriteQuery  = mustTriQuery(`(call_expression function: (member_expression object: (identifier) @obj property: (property_identifier) @meth) arguments: (arguments . (_) @arg) (#eq? @obj "document") (#any-of? @meth "write" "writeln")) @call`)
 	insertHTMLQuery     = mustTriQuery(`(call_expression function: (member_expression property: (property_identifier) @meth) arguments: (arguments (_) . (_) @arg) (#eq? @meth "insertAdjacentHTML")) @call`)
-	jqueryHTMLQuery     = mustTriQuery(`(call_expression function: (member_expression object: (call_expression function: (identifier) @jq) property: (property_identifier) @meth) arguments: (arguments . (_) @arg) (#any-of? @jq "$" "jQuery") (#any-of? @meth "html" "append" "prepend" "after" "before" "replaceWith" "wrap")) @call`)
+	jqueryHTMLQuery     = mustTriQuery(`(call_expression function: (member_expression object: (_) @jq property: (property_identifier) @meth) arguments: (arguments . (_) @arg) (#any-of? @meth "html" "append" "prepend" "after" "before" "replaceWith" "wrap")) @call`)
 	jquerySelectorQuery = mustTriQuery(`(call_expression function: (identifier) @meth arguments: (arguments . (_) @arg) (#any-of? @meth "$" "jQuery")) @call`)
 
 	// Sinks that load a URL: a javascript: URL runs script.
@@ -320,6 +322,31 @@ var (
 	windowOpenQuery     = mustTriQuery(`(call_expression function: [(identifier) @meth (member_expression object: (identifier) @obj property: (property_identifier) @meth)] arguments: (arguments . (_) @arg) (#eq? @meth "open")) @call`)
 	setAttrQuery        = mustTriQuery(`(call_expression function: (member_expression property: (property_identifier) @meth) arguments: (arguments . (string) @attr . (_) @arg) (#any-of? @meth "setAttribute" "attr")) @call`)
 )
+
+// jsIsJQuery reports whether n is a jQuery object: $(...) or jQuery(...),
+// a $-prefixed variable, or a method chain on either.
+func jsIsJQuery(n *gts.Node, lang *gts.Language, src []byte) bool {
+	for n != nil {
+		switch n.Type(lang) {
+		case "identifier":
+			return strings.HasPrefix(string(n.Text(src)), "$")
+		case "member_expression":
+			n = n.ChildByFieldName("object", lang)
+		case "call_expression":
+			fn := n.ChildByFieldName("function", lang)
+			if fn != nil && fn.Type(lang) == "identifier" {
+				name := string(fn.Text(src))
+				return name == "$" || name == "jQuery"
+			}
+			n = fn
+		case "parenthesized_expression":
+			n = n.NamedChild(0)
+		default:
+			return false
+		}
+	}
+	return false
+}
 
 // jsURLAttrs are attributes whose value is loaded or run as a URL or script.
 func jsURLAttr(name string) bool {
@@ -360,9 +387,13 @@ func jsFixedURLPrefix(n *gts.Node, lang *gts.Language, src []byte) bool {
 // document.write, insertAdjacentHTML and jQuery's HTML methods.
 func checkJSDOMXSS(root *gts.Node, lang *gts.Language, src []byte, path string) []model.Issue {
 	var issues []model.Issue
+	jsRemoteOn = true
 	for _, q := range []triQuery{documentWriteQuery, insertHTMLQuery, jqueryHTMLQuery, jquerySelectorQuery} {
 		for _, m := range q.forLang(lang).ExecuteNode(root, lang, src) {
 			caps := jsCapMap(m)
+			if q == jqueryHTMLQuery && !jsIsJQuery(caps["jq"], lang, src) {
+				continue
+			}
 			if !jsTaintedArg(caps["arg"], lang, src) {
 				continue
 			}
@@ -374,6 +405,7 @@ func checkJSDOMXSS(root *gts.Node, lang *gts.Language, src []byte, path string) 
 			issues = append(issues, jsIssueAt("js-dom-xss", "HIGH", path, sink+"() given user input", msg, caps["call"]))
 		}
 	}
+	jsRemoteOn = false
 	for _, q := range []triQuery{urlPropAssignQuery, locationAssignQuery, locationCallQuery, windowOpenQuery, setAttrQuery} {
 		for _, m := range q.forLang(lang).ExecuteNode(root, lang, src) {
 			caps := jsCapMap(m)
@@ -660,8 +692,128 @@ func jsIsMessageData(n *gts.Node, lang *gts.Language, src []byte) bool {
 		strings.Contains(text, ".onmessage=") || strings.HasPrefix(text, "onmessage=")
 }
 
+// jsResponseProps are the XMLHttpRequest fields holding a server's reply.
+var jsResponseProps = map[string]bool{"responseText": true, "responseJSON": true, "responseXML": true}
+
+// jsRemoteCallRe matches a request whose reply arrives in a callback.
+var jsRemoteCallRe = regexp.MustCompile(`(?:^|[^\w.])(?:fetch|axios(?:\.\w+)?|(?:\$|jQuery)\.(?:ajax|get|post|getJSON|load))\s*\(`)
+
+var (
+	jsRemoteSrc   []byte
+	jsRemoteInSrc bool
+	// jsRemoteOn counts server replies as tainted. It's set for the
+	// HTML-writing DOM XSS sinks and for the cross-function summaries
+	// only: redirecting to a URL the app's own server returned, or a Node
+	// server using an API's reply, is how those flows normally work.
+	jsRemoteOn bool
+)
+
+// jsIsRemoteResponse matches data a server sent back: an XHR response field,
+// or the first parameter of a callback that receives a reply (a jQuery ajax
+// success/done callback, or then() on fetch, axios or jQuery ajax). A
+// compromised or attacker-influenced server can put markup in it.
+func jsIsRemoteResponse(n *gts.Node, lang *gts.Language, src []byte) bool {
+	switch n.Type(lang) {
+	case "member_expression":
+		prop := n.ChildByFieldName("property", lang)
+		return prop != nil && jsResponseProps[string(prop.Text(src))]
+	case "identifier":
+	default:
+		return false
+	}
+	if !jsRemoteOn {
+		return false
+	}
+	if len(src) == 0 {
+		return false
+	}
+	if len(jsRemoteSrc) != len(src) || &jsRemoteSrc[0] != &src[0] {
+		jsRemoteSrc, jsRemoteInSrc = src, jsRemoteCallRe.Match(src)
+	}
+	if !jsRemoteInSrc {
+		return false
+	}
+	name := string(n.Text(src))
+	path := tsAncestors(n)
+	for i := len(path) - 1; i > 0; i-- {
+		fn := path[i]
+		if !jsFuncBoundary[fn.Type(lang)] {
+			continue
+		}
+		pos := jsParamIndex(fn, lang, src, name)
+		if pos < 0 {
+			continue
+		}
+		return pos == 0 && jsIsReplyCallback(path[:i], lang, src)
+	}
+	return false
+}
+
+// jsParamIndex returns the position of name among fn's parameters, or -1.
+func jsParamIndex(fn *gts.Node, lang *gts.Language, src []byte, name string) int {
+	if p := fn.ChildByFieldName("parameter", lang); p != nil {
+		if string(p.Text(src)) == name {
+			return 0
+		}
+		return -1
+	}
+	params := fn.ChildByFieldName("parameters", lang)
+	if params == nil {
+		return -1
+	}
+	for i := 0; i < params.NamedChildCount(); i++ {
+		if identifierParamName(params.NamedChild(i), lang, src) == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// jsIsReplyCallback reports whether the function below outer (its
+// ancestors, outermost first) is handed a server's reply.
+func jsIsReplyCallback(outer []*gts.Node, lang *gts.Language, src []byte) bool {
+	i := len(outer) - 1
+	for i >= 0 && outer[i].Type(lang) == "parenthesized_expression" {
+		i--
+	}
+	if i < 0 {
+		return false
+	}
+	switch outer[i].Type(lang) {
+	case "pair":
+		key := outer[i].ChildByFieldName("key", lang)
+		if key == nil || (string(key.Text(src)) != "success" && string(key.Text(src)) != "done") {
+			return false
+		}
+		// { success: fn } passed to $.ajax(...)
+		if i >= 3 && outer[i-1].Type(lang) == "object" && outer[i-2].Type(lang) == "arguments" && outer[i-3].Type(lang) == "call_expression" {
+			fn := outer[i-3].ChildByFieldName("function", lang)
+			return fn != nil && jsRemoteCallRe.MatchString(string(fn.Text(src))+"(")
+		}
+	case "arguments":
+		if i < 1 || outer[i-1].Type(lang) != "call_expression" {
+			return false
+		}
+		fn := outer[i-1].ChildByFieldName("function", lang)
+		if fn == nil {
+			return false
+		}
+		if jsRemoteCallRe.MatchString(string(fn.Text(src)) + "(") {
+			return true // $.get(url, function(data) {...})
+		}
+		if fn.Type(lang) != "member_expression" {
+			return false
+		}
+		switch string(fn.ChildByFieldName("property", lang).Text(src)) {
+		case "then", "done", "success":
+			return jsRemoteCallRe.MatchString(string(fn.ChildByFieldName("object", lang).Text(src)))
+		}
+	}
+	return false
+}
+
 func jsIsDOMSource(n *gts.Node, lang *gts.Language, src []byte) bool {
-	if jsIsMessageData(n, lang, src) {
+	if jsIsMessageData(n, lang, src) || jsIsRemoteResponse(n, lang, src) {
 		return true
 	}
 	switch n.Type(lang) {
