@@ -20,13 +20,15 @@ jobs:
       - uses: colibrisec/ojo-action@a96f5b8e59824026140fc96ecc72adcd099f8d24 # main
         with:
           sarif-omit-suppressed: 'true'
+          sbom: ${{ github.event_name != 'pull_request' }}
 
       - name: Upload to Balam
         if: ${{ always() && github.event_name != 'pull_request' && hashFiles('ojo-report.json') != '' }}
-        uses: colibrisec/balam-action@88a6df7e085a860ea6d11719789bb197807c0402 # v1
+        uses: colibrisec/balam-action@647ad3c3dfdefad8cd0253175b792b9b348bacf3 # v1.1.0
         with:
           file: ojo-report.json
           scan-type: 'OJO Scan'
+          sbom-file: ojo-sbom.cdx.json
           balam-url: ${{ secrets.BALAM_URL }}
           balam-token: ${{ secrets.BALAM_TOKEN }}
           product-name: ojo
