@@ -27,6 +27,15 @@ $ ojo image python:3.14-slim
 
 This pulls the image, reads its installed OS packages (apk, dpkg, or rpm) and Node.js packages, and checks them against [OSV.dev](https://osv.dev).
 
+## Scan a virtual machine
+
+```console
+$ ojo vm ubuntu-24.04-server-cloudimg-amd64.img
+$ ojo vm ami-0abcdef1234567890 --region us-east-1
+```
+
+This reads a VM disk image (raw, VMDK, OVA, QCOW2, VHD, VHDX or VDI), an AMI or an EBS snapshot without booting or mounting it, and checks the packages installed on its root filesystem the same way.
+
 ## Output formats
 
 Every command supports `-f`/`--format`:
@@ -53,5 +62,6 @@ $ ojo fs . ; echo "exit code: $?"
 
 - [Filesystem scanning](../guide/target/filesystem.md) in depth
 - [Container image scanning](../guide/target/container-image.md) in depth
+- [Virtual machine scanning](../guide/target/virtual-machine.md): disk images, AMIs and EBS snapshots
 - [Configuration](../guide/configuration.md) for `.ojo.yaml` defaults and suppressing findings with `.ojoignore`
 - [CLI Reference](../reference/cli.md) for every flag
