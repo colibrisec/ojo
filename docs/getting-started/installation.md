@@ -111,4 +111,5 @@ $ go install github.com/colibrisec/ojo@latest
 ```console
 $ ojo fs --help
 $ ojo image --help
+$ ojo vm --help
 ```

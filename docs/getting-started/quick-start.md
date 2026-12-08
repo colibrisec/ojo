@@ -25,7 +25,7 @@ $ ojo fs --scanners misconfig .
 $ ojo image python:3.14-slim
 ```
 
-This pulls the image, reads its installed OS packages (apk, dpkg, or rpm) and Node.js packages, and checks them against [OSV.dev](https://osv.dev).
+This pulls the image, reads its installed OS packages (apk, dpkg, or rpm) and language packages (npm, PyPI, Go binaries, Maven JARs, and more), and checks them against [OSV.dev](https://osv.dev).
 
 ## Scan a virtual machine
 
@@ -52,7 +52,7 @@ $ ojo fs -f vex .     # OpenVEX document for the vulnerability findings
 
 ## Exit codes
 
-ojo exits `1` if it found any vulnerabilities or issues, and `0` otherwise — the standard convention for wiring a scanner into CI. See [Exit Codes](../reference/exit-codes.md).
+ojo exits `1` if it found any vulnerabilities or issues, and `0` otherwise — the standard convention for wiring a scanner into CI. `--fail-on high` fails only on serious findings, and a [quality gate](../guide/review.md#quality-gate) can decide instead. See [Exit Codes](../reference/exit-codes.md).
 
 ```console
 $ ojo fs . ; echo "exit code: $?"
