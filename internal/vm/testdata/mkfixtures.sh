@@ -1,12 +1,21 @@
 #!/bin/bash
 # Builds the disk image fixtures in this directory. Needs root (loop devices
 # and LVM), qemu-img, mkfs.ext4, mkfs.xfs, sfdisk and lvm2, e.g.:
-#   docker run --rm --privileged -v "$PWD:/w" -w /w debian:trixie-slim sh -c \
-#     'apt-get update && apt-get install -y qemu-utils xfsprogs e2fsprogs lvm2 fdisk && ./mkfixtures.sh'
+#   docker run --rm --privileged -v "$PWD:/w" -w /w debian:trixie-slim sh -c '
+#     apt-get update && apt-get install -y qemu-utils xfsprogs e2fsprogs lvm2 fdisk &&
+#     for i in $(seq 0 15); do [ -e /dev/loop$i ] || mknod /dev/loop$i b 7 $i; done &&
+#     ./mkfixtures.sh'
+# The partitions are attached as loop devices, so a desktop automounter on
+# the host may briefly mount them.
 set -euo pipefail
 out=$(pwd)
 tmp=$(mktemp -d)
-trap 'umount -q $tmp/m* 2>/dev/null || true; vgchange -an vg-0 >/dev/null 2>&1 || true; losetup -D; rm -rf "$tmp"' EXIT
+loops=()
+detach() {
+	for l in "${loops[@]}"; do losetup -d "$l" 2>/dev/null || true; done
+	loops=()
+}
+trap 'umount -q $tmp/m* 2>/dev/null || true; vgchange -an vg-0 >/dev/null 2>&1 || true; detach; rm -rf "$tmp"' EXIT
 lvm="--config devices{obtain_device_list_from_udev=0}activation{udev_sync=0udev_rules=0}"
 
 # part IMAGE N attaches partition N of IMAGE to a loop device and prints it.
@@ -32,9 +41,10 @@ root "$tmp/r" "LABEL=data /data ext4 defaults 0 2"
 mkdir -p "$tmp/d/sub" && echo "data file" >"$tmp/d/sub/hello.txt"
 p2=$(part "$tmp/gpt.raw" 2)
 p3=$(part "$tmp/gpt.raw" 3)
+loops+=("$p2" "$p3")
 mkfs.ext4 -q -d "$tmp/r" "$p2"
 mkfs.ext4 -q -L data -d "$tmp/d" "$p3"
-losetup -D
+detach
 qemu-img convert -O qcow2 "$tmp/gpt.raw" "$tmp/gpt.qcow2"
 qemu-img convert -c -O qcow2 "$tmp/gpt.raw" "$tmp/gpt-compressed.qcow2"
 qemu-img convert -O vmdk -o subformat=monolithicSparse "$tmp/gpt.raw" "$tmp/gpt-sparse.vmdk"
@@ -53,10 +63,11 @@ tar -C "$tmp" -cf "$tmp/gpt.ova" gpt.ovf gpt-stream.vmdk
 truncate -s 8M "$tmp/logical.raw"
 printf 'label: dos\nsize=1MiB\ntype=5\nsize=5MiB\n' | sfdisk -q "$tmp/logical.raw"
 p5=$(part "$tmp/logical.raw" 5)
+loops+=("$p5")
 mkdir -p "$tmp/l"
 root "$tmp/l" ""
 mkfs.ext4 -q -d "$tmp/l" "$p5"
-losetup -D
+detach
 
 # MBR: p1 ext4 /boot (by UUID), p2 LVM PV of VG "vg-0" with an XFS root
 # and an ext4 /var (by device-mapper name).
@@ -64,6 +75,7 @@ truncate -s 360M "$tmp/lvm.raw"
 printf 'label: dos\nsize=8MiB\n,\n' | sfdisk -q "$tmp/lvm.raw"
 p1=$(part "$tmp/lvm.raw" 1)
 p2=$(part "$tmp/lvm.raw" 2)
+loops+=("$p1" "$p2")
 mkdir -p "$tmp/b" && echo "boot file" >"$tmp/b/vmlinuz"
 mkfs.ext4 -q -d "$tmp/b" "$p1"
 boot=$(blkid -s UUID -o value "$p1")
@@ -81,7 +93,7 @@ umount "$tmp/m1"
 mkdir -p "$tmp/v/lib/pkgs" && echo "var file" >"$tmp/v/lib/pkgs/db"
 mkfs.ext4 -q -d "$tmp/v" /dev/vg-0/var
 vgchange -q $lvm -an vg-0
-losetup -D
+detach
 qemu-img convert -c -O qcow2 "$tmp/lvm.raw" "$tmp/lvm.qcow2"
 
 cd "$tmp"
