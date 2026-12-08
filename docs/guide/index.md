@@ -5,7 +5,7 @@ ojo has four commands, one per **target** type. Each command can run one or more
 |  | [Filesystem](target/filesystem.md) | [Container Image](target/container-image.md) | [Virtual Machine](target/virtual-machine.md) | [SBOM](target/sbom.md) |
 |---|---|---|---|---|
 | Command | `ojo fs [path]` | `ojo image [ref]` | `ojo vm [disk]` | `ojo sbom [file]` |
-| [Vulnerability](scanner/vulnerability.md) | ✅ (dependency manifests) | ✅ (OS and Node.js packages) | ✅ (OS and language packages) | ✅ (listed packages) |
+| [Vulnerability](scanner/vulnerability.md) | ✅ (dependency manifests) | ✅ (OS and language packages) | ✅ (OS and language packages) | ✅ (listed packages) |
 | [Secret](scanner/secret.md) | ✅ | ✅ | ✅ | ❌ |
 | [Misconfiguration](scanner/misconfiguration.md) | ✅ | ❌ | ❌ | ❌ |
 | [SAST](scanner/sast.md) | ✅ (Go, Python, JS/TS, PHP, Ruby, Java) | ❌ | ❌ | ❌ |

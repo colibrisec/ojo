@@ -19,7 +19,7 @@ fail-on: high
 | `fail-on` | `--fail-on` | every command |
 | `severity` | `--severity` | every command; a list such as `[critical, high]`, see [Filtering by severity](#filtering-by-severity) |
 | `quality` | — | `ojo fs`; the quality scanner's thresholds, see [Code Quality](scanner/quality.md#rules) |
-| `license` | — | `ojo fs`; the license scanner's policy, see [License](scanner/license.md#policy) |
+| `license` | — | every command; the license scanner's policy, see [License](scanner/license.md#policy) |
 | `reviews` | `--reviews-file` | every command; where review decisions are kept (default `.ojo/reviews.yaml`), see [Reviews and Quality Gate](review.md) |
 | `gate` | — | every command; the quality gate that decides the exit code, see [Reviews and Quality Gate](review.md#quality-gate) |
 | `hotspots` | `--hotspots` | `ojo fs`; also report [security hotspots](scanner/sast.md#security-hotspots) with `sast` |
@@ -95,7 +95,7 @@ $ ojo fs --scanners vuln,secret,misconfig,sast,quality .
 | `quality` | [Code Quality](scanner/quality.md) | ❌ |
 | `license` | [License](scanner/license.md) | ❌ |
 
-Default: `vuln`. An unknown value is an error. `-g`/`--gitlab` overrides this and runs `vuln,secret,misconfig,sast`, plus `quality` if you asked for it. `ojo image` and `ojo sbom` take `vuln` and `license` only, and don't read `scanners` from `.ojo.yaml`.
+Default: `vuln`. An unknown value is an error. `-g`/`--gitlab` overrides this and runs `vuln,secret,misconfig,sast`, plus `quality` if you asked for it. `ojo image` takes `vuln`, `license`, `secret` and `signature`, `ojo vm` takes `vuln`, `license` and `secret`, and `ojo sbom` takes `vuln` and `license`; none of them read `scanners` from `.ojo.yaml`.
 
 ## `-f` / `--format`
 

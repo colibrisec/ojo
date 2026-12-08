@@ -101,11 +101,11 @@ $ ojo fs --scanners secret --secret-git-history .
 
 ## Suppressing findings
 
-Acknowledge a known false positive or accepted risk in [`.ojoignore`](../configuration.md#risk-acceptance-ojoignore), by rule ID and path glob. There's no separate baseline file.
+Acknowledge a known false positive or accepted risk in [`.ojoignore`](../configuration.md#risk-acceptance-ojoignore), by rule ID and path glob, or record a decision about one finding with [`ojo review`](../review.md). A [quality gate baseline](../review.md#new-code-only) lets existing findings through while new ones fail the build.
 
 ## What it doesn't do (yet)
 
-- **Only config-shaped files are scanned**, not source code (see the list above). The [SAST scanner](sast.md)'s `*-hardcoded-secret` rules cover literals assigned in source.
+- **Source files get only the format-specific rules** (AWS key IDs, GitHub/Slack/Google/Stripe/npm tokens, private keys, database URLs, bcrypt hashes); the heuristic generic-assignment, AWS secret key and JWT rules run on configuration files only. The [SAST scanner](sast.md)'s `*-hardcoded-secret` rules cover literals assigned to secret-named variables in source.
 - **Git history scanning is current-branch only**, with no deduplication across commits.
 - **No live verification** of whether a matched credential is still valid.
 

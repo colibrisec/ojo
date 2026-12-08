@@ -42,7 +42,7 @@ What ojo can actually scan today.
 |---|---|
 | Dockerfile | ✅ |
 | Kubernetes YAML | ✅ (Helm charts rendered with default values, Kustomize overlays built in process; remote Kustomize resources aren't fetched) |
-| Terraform (AWS/Azure/GCP providers) | ✅ (`local`/`var` defaults resolved within one directory — no module graph traversal) |
+| Terraform (AWS/Azure/GCP providers) | ✅ (`local`/`var` defaults resolved within one directory, plus one level into local modules — no general module graph traversal) |
 | GitHub Actions workflows and composite actions (also Forgejo and Gitea workflows) | ✅ (script injection, unpinned actions, privileged checkout of pull request code, token permissions, workflow-wide secrets) |
 | CloudFormation (YAML or JSON) | ✅ (literal values only — unresolved intrinsic functions like `!Ref`/`!Sub` are skipped, not guessed at) |
 | MCP server configs (JSON) | ✅ (static config only — a server's live `tools/list` response isn't inspected) |
@@ -92,6 +92,6 @@ Same six languages as the SAST scanner, all four AST metrics (complexity/length/
 
 ## Vulnerability data source
 
-[OSV.dev](https://osv.dev), queried live (no local database). This means OS package coverage is exactly whatever OSV itself aggregates from those distros' security trackers. The one exception is Amazon Linux, which OSV doesn't cover: its packages are checked against the advisory feed in Amazon's own package repository, also fetched live. `--kev` additionally pulls CISA's Known Exploited Vulnerabilities catalog (cached locally for a day) to annotate findings.
+[OSV.dev](https://osv.dev), queried live by default, or from a local copy downloaded with `ojo db update` for `--offline` scans. Either way, OS package coverage is exactly whatever OSV itself aggregates from those distros' security trackers. The one exception is Amazon Linux, which OSV doesn't cover: its packages are checked against the advisory feed in Amazon's own package repository, fetched live (not available offline). `--kev` additionally pulls CISA's Known Exploited Vulnerabilities catalog (cached locally for a day) to annotate findings.
 
 Two other services are queried, each for one purpose: [deps.dev](https://deps.dev) for package licenses in SBOM output (skippable with `--no-license-lookup`), and the CocoaPods spec CDN to resolve pods from a `Podfile.lock`.

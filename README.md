@@ -11,7 +11,7 @@ ojo is an open source security scanner for dependencies, secrets, misconfigurati
 
 ```console
 $ ojo fs .                    # dependency vulnerabilities in a repo
-$ ojo image python:3.14-slim  # OS and Node.js package vulnerabilities in a container image
+$ ojo image python:3.14-slim  # OS and language package vulnerabilities in a container image
 $ ojo vm ami-0abc1234def567890  # packages on a VM disk image, AMI or EBS snapshot
 $ ojo sbom bom.cdx.json       # vulnerabilities in the packages a CycloneDX or SPDX SBOM lists
 ```
@@ -44,14 +44,14 @@ $ mkdocs serve
 
 | Scanner | What it finds | Runs by default |
 |---|---|---|
-| Vulnerability | Known CVEs in dependency manifests (eleven ecosystems, see [Coverage](docs/reference/coverage.md)) plus OS packages (Alpine, Debian, Ubuntu, RHEL/UBI, Rocky Linux, AlmaLinux) and Node.js packages in container images, via [OSV.dev](https://osv.dev) | ✅ |
+| Vulnerability | Known CVEs in dependency manifests (eleven ecosystems, see [Coverage](docs/reference/coverage.md)) plus OS packages (Alpine, Debian, Ubuntu, RHEL/UBI, Rocky Linux, AlmaLinux, Amazon Linux) and language packages in container images and virtual machines, via [OSV.dev](https://osv.dev) and Amazon's advisories | ✅ |
 | Secret | Hardcoded credentials, API keys, tokens, private keys | Opt-in (`--scanners secret`) |
-| Misconfiguration | Security misconfigurations in Dockerfiles, Kubernetes manifests, Terraform (AWS/Azure/GCP), CloudFormation, MCP server configs, Claude Code skill definitions, and Android APK manifests | Opt-in (`--scanners misconfig`) |
-| SAST | Injection, weak crypto, and other source-level issues in Go (`go/ast`-based), Python, JavaScript/TypeScript, PHP, Ruby, and Java (tree-sitter-based) | Opt-in (`--scanners sast`) |
-| Code quality | Maintainability smells: complexity, function length, nesting depth, parameter count, duplicate code, TODO/FIXME comments | Opt-in (`--scanners quality`) |
+| Misconfiguration | Security misconfigurations in Dockerfiles, Kubernetes manifests (including Helm charts and Kustomize overlays), Terraform (AWS/Azure/GCP), CloudFormation, GitHub Actions workflows, MCP server configs, Claude Code skill definitions, and Android APK manifests | Opt-in (`--scanners misconfig`) |
+| SAST | Injection, XSS, weak crypto, and other source-level issues in Go (`go/ast`-based), Python, JavaScript/TypeScript, PHP, Ruby, and Java (tree-sitter-based), with cross-file taint tracking and optional security hotspots | Opt-in (`--scanners sast`) |
+| Code quality | Maintainability smells: complexity, function length, nesting depth, parameter count, duplicate code, generic exceptions, duplicated literals, unused variables, TODO/FIXME comments | Opt-in (`--scanners quality`) |
 | License | Dependency licenses checked against an allow or deny list in `.ojo.yaml` | Opt-in (`--scanners license`) |
 
-Output is a table by default; `-f json`, `-f sarif`, `-f sbom` (CycloneDX, with package licenses), `-f spdx` (SPDX 2.3), and `-f vex` (OpenVEX) are available on every command, and `ojo fs -g` writes GitLab security reports. Findings can be suppressed with a `.ojoignore` file or an OpenVEX document (`--vex-file`), and flagged against CISA's Known Exploited Vulnerabilities catalog with `--kev`.
+Output is a table by default; `-f json`, `-f sarif`, `-f sbom` (CycloneDX, with package licenses), `-f spdx` (SPDX 2.3), and `-f vex` (OpenVEX) are available on every command, and `ojo fs -g` writes GitLab security reports. Findings can be suppressed with a `.ojoignore` file or an OpenVEX document (`--vex-file`), and flagged against CISA's Known Exploited Vulnerabilities catalog with `--kev`. Triage decisions and a pass/fail quality gate live in files you commit (`ojo review`, `gate:` in `.ojo.yaml`), and `ojo db update` plus `--offline` scan without network access.
 
 ## Building from source
 
@@ -64,7 +64,7 @@ $ go build -o ojo .
 
 ## Status
 
-ojo is young — see [Roadmap & Limitations](docs/roadmap.md) for what isn't supported yet (Kubernetes cluster scanning, an offline vulnerability database, and more).
+ojo is young — see [Roadmap & Limitations](docs/roadmap.md) for what isn't supported yet (Kubernetes cluster scanning, a custom policy language, and more).
 
 ## License
 

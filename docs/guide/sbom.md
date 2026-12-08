@@ -52,9 +52,9 @@ Where the license comes from:
 
 | Packages | Source |
 |---|---|
-| npm (`package-lock.json` v2/v3), Node.js packages in images | The `license` field recorded locally |
+| npm (`package-lock.json` v2/v3); npm, PyPI and Packagist packages installed in images and VMs | The license recorded locally (`package.json`, Python package metadata, Composer's `installed.json`) |
 | Packagist (`composer.lock`) | The `license` field recorded in the lockfile; several licenses there are a choice, written as an SPDX `OR` expression |
-| Alpine (apk), rpm-based images | The license field of the package database |
+| Alpine (apk), rpm-based images and VMs | The license field of the package database |
 | Debian/Ubuntu (dpkg) | Each package's `/usr/share/doc/<package>/copyright` file, when it's in Debian's machine-readable format |
 | Go, npm, PyPI, Maven, NuGet, crates.io, RubyGems | [deps.dev](https://deps.dev) (Google's Open Source Insights), looked up by package and version |
 | CocoaPods | The pod's podspec, from the CocoaPods spec CDN |

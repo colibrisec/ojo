@@ -101,14 +101,14 @@ $ ojo fs --scanners vuln,secret --fail-on high .
 
 ### `--offline`
 
-Matches packages against the local vulnerability database written by [`ojo db update`](#ojo-db-update) instead of querying OSV.dev, and makes no other network requests: licenses come only from local files (as `--no-license-lookup`), CocoaPods pods aren't resolved, and `--kev` uses the cached catalog whatever its age. `--db-dir` (or `$OJO_DB_DIR`) points at a database elsewhere. ojo warns when the data for an ecosystem it used is more than a week old, and fails if an ecosystem the scan needs was never downloaded. Works on `ojo fs`, `ojo image` and `ojo sbom`; `offline` and `db-dir` can also be set in `.ojo.yaml`.
+Matches packages against the local vulnerability database written by [`ojo db update`](#ojo-db-update) instead of querying OSV.dev, and makes no other network requests: licenses come only from local files (as `--no-license-lookup`), CocoaPods pods aren't resolved, and `--kev` uses the cached catalog whatever its age. `--db-dir` (or `$OJO_DB_DIR`) points at a database elsewhere. ojo warns when the data for an ecosystem it used is more than a week old, and fails if an ecosystem the scan needs was never downloaded. Works on `ojo fs`, `ojo image`, `ojo vm` and `ojo sbom`; `offline` and `db-dir` can also be set in `.ojo.yaml`.
 
 ```console
 $ ojo db update
 $ ojo fs --offline .
 ```
 
-`ojo image --offline` still pulls the image from its registry, skips Amazon Linux packages (Amazon's advisories aren't in OSV's data), and `--scanners signature` still needs Sigstore's trust root.
+`ojo image --offline` still pulls the image from its registry, skips Amazon Linux packages (Amazon's advisories aren't in OSV's data), and `--scanners signature` still needs Sigstore's trust root. `ojo vm --offline` still reads AMIs and snapshots from AWS, and skips Amazon Linux packages the same way.
 
 ### `--cyclonedx-version`
 

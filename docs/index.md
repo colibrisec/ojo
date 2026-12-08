@@ -4,8 +4,8 @@
 
 It scans:
 
-- **Filesystems and source repos** (`ojo fs`) — dependency manifests across eleven ecosystems, hardcoded secrets, misconfiguration (Dockerfile, Kubernetes, Terraform, CloudFormation, MCP server configs, skill definitions, Android APK manifests), and source-level SAST and code-quality checks across Go, Python, JavaScript/TypeScript, PHP, Ruby, and Java
-- **Container images** (`ojo image`) — installed OS packages (apk/dpkg/rpm) and Node.js packages against known vulnerabilities
+- **Filesystems and source repos** (`ojo fs`) — dependency manifests across eleven ecosystems, hardcoded secrets, misconfiguration (Dockerfile, Kubernetes, Helm, Kustomize, Terraform, CloudFormation, GitHub Actions, MCP server configs, skill definitions, Android APK manifests), and source-level SAST and code-quality checks across Go, Python, JavaScript/TypeScript, PHP, Ruby, and Java
+- **Container images** (`ojo image`) — installed OS packages (apk/dpkg/rpm) and language packages (npm, PyPI, Go binaries, Maven JARs, RubyGems, Packagist, NuGet) against known vulnerabilities, plus secrets in every layer and cosign signatures
 - **Virtual machines** (`ojo vm`) — the OS and language packages installed on a VM disk image (raw, VMDK, OVA, QCOW2, VHD, VHDX, VDI), an AMI or an EBS snapshot
 - **SBOMs** (`ojo sbom`) — the packages listed in a CycloneDX or SPDX SBOM, from ojo or another tool
 
@@ -38,11 +38,11 @@ Most scanners either reimplement vulnerability databases from scratch (unrealist
 
 | Scanner | What it finds | Default |
 |---|---|---|
-| [Vulnerability](guide/scanner/vulnerability.md) | Known CVEs in dependency manifests, and in OS and Node.js packages inside container images | On |
+| [Vulnerability](guide/scanner/vulnerability.md) | Known CVEs in dependency manifests, and in OS and language packages inside container images and virtual machines | On |
 | [Secret](guide/scanner/secret.md) | Hardcoded credentials, API keys, tokens, private keys | Off (`--scanners secret`) |
-| [Misconfiguration](guide/scanner/misconfiguration.md) | Security misconfigurations in Dockerfiles, Kubernetes, Terraform, CloudFormation, MCP server configs, skill definitions, and Android APK manifests | Off (`--scanners misconfig`) |
-| [SAST](guide/scanner/sast.md) | Injection, weak crypto, and other source-level issues across Go, Python, JS/TS, PHP, Ruby, and Java | Off (`--scanners sast`) |
-| [Code Quality](guide/scanner/quality.md) | Maintainability smells: complexity, length, nesting, parameter count, duplicate code, TODO/FIXME comments | Off (`--scanners quality`) |
+| [Misconfiguration](guide/scanner/misconfiguration.md) | Security misconfigurations in Dockerfiles, Kubernetes (including Helm and Kustomize), Terraform, CloudFormation, GitHub Actions, MCP server configs, skill definitions, and Android APK manifests | Off (`--scanners misconfig`) |
+| [SAST](guide/scanner/sast.md) | Injection, XSS, weak crypto, and other source-level issues across Go, Python, JS/TS, PHP, Ruby, and Java, plus optional security hotspots | Off (`--scanners sast`) |
+| [Code Quality](guide/scanner/quality.md) | Maintainability smells: complexity, length, nesting, parameter count, duplicate code, generic exceptions, duplicated literals, unused variables, TODO/FIXME comments | Off (`--scanners quality`) |
 | [License](guide/scanner/license.md) | Dependency licenses checked against an allow or deny list | Off (`--scanners license`) |
 
 ## Getting started
