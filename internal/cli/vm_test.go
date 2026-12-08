@@ -5,7 +5,10 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/colibrisec/ojo/internal/image"
 	"github.com/colibrisec/ojo/internal/vm"
 )
 
@@ -109,3 +113,46 @@ func TestVMCmd_Targets(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestVMCmd_AWSTargets(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		if r.URL.Query().Get("Action") == "DescribeImages" {
+			fmt.Fprint(w, `<Response><Errors><Error><Code>InvalidAMIID.NotFound</Code><Message>gone</Message></Error></Errors></Response>`)
+			return
+		}
+		fmt.Fprint(w, `{"message":"no such snapshot"}`)
+	}))
+	t.Cleanup(srv.Close)
+	none := filepath.Join(t.TempDir(), "none")
+	for k, v := range map[string]string{
+		"AWS_ACCESS_KEY_ID": "AKIDTEST", "AWS_SECRET_ACCESS_KEY": "secret", "AWS_ENDPOINT_URL": srv.URL,
+		"AWS_CONFIG_FILE": none, "AWS_SHARED_CREDENTIALS_FILE": none, "AWS_EC2_METADATA_DISABLED": "true", "AWS_MAX_ATTEMPTS": "1",
+	} {
+		t.Setenv(k, v)
+	}
+	_, stderr, err := runVM(t, "--region", "us-east-2", "ami-0123456789abcdef0")
+	if err == nil || !strings.Contains(err.Error(), "InvalidAMIID.NotFound") || !strings.Contains(stderr, "EBS direct APIs") {
+		t.Errorf("AMI: err = %v, stderr %s", err, stderr)
+	}
+	if _, _, err := runVM(t, "--region", "us-east-2", "snap-0123456789abcdef0"); err == nil || !strings.Contains(err.Error(), "ebs:ListSnapshotBlocks") {
+		t.Errorf("snapshot: err = %v", err)
+	}
+	if _, _, err := runVM(t, t.TempDir()); err == nil || !strings.Contains(err.Error(), "is a directory") {
+		t.Errorf("directory: err = %v", err)
+	}
+}
+
+func TestVMCmd_CorruptImage(t *testing.T) {
+	var stderr bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetErr(&stderr)
+	disk := &vm.Disk{ReaderAt: panicReader{}, Size: 1 << 20, Name: "bad"}
+	if _, err := scanDisks(cmd, []*vm.Disk{disk}, "bad.img", image.Options{}); err == nil || !strings.Contains(err.Error(), "unreadable disk image") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+type panicReader struct{}
+
+func (panicReader) ReadAt([]byte, int64) (int, error) { panic("corrupt") }

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -238,5 +239,47 @@ logical_volumes {
 	_, notes = logicalVolumes([]lvmPV{{uuid: "x", meta: "vg {", vol: volume{name: "p"}}})
 	if len(notes) != 1 || !strings.Contains(notes[0], "unreadable LVM metadata") {
 		t.Errorf("notes %q", notes)
+	}
+}
+
+func TestMountPointEntries(t *testing.T) {
+	_, root := mountFixture(t, "lvm.qcow2")
+	entries, err := fs.ReadDir(root.FS, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, e := range entries {
+		if e.Name() != "boot" {
+			continue
+		}
+		found = true
+		info, err := e.Info()
+		if err != nil || !info.IsDir() || info.Mode()&fs.ModeDir == 0 || info.Size() != 0 || !info.ModTime().IsZero() || info.Sys() != nil || e.Type() != fs.ModeDir {
+			t.Errorf("boot entry: %+v %v", info, err)
+		}
+	}
+	if !found {
+		t.Error("the /boot mount point isn't listed")
+	}
+	if _, err := root.FS.Open("../etc"); err == nil {
+		t.Error("opened an invalid path")
+	}
+	if info, err := fs.Stat(root.FS, "var"); err != nil || !info.IsDir() {
+		t.Errorf("stat var: %v %v", info, err)
+	}
+}
+
+func TestFixedVHDReadPastEnd(t *testing.T) {
+	d, _ := mountFixture(t, "gpt-fixed.vhd")
+	buf := make([]byte, 1024)
+	if n, err := d.ReadAt(buf, d.Size-512); n != 512 || err != io.EOF {
+		t.Errorf("read across the end: %d, %v", n, err)
+	}
+	if _, err := d.ReadAt(buf, d.Size); err != io.EOF {
+		t.Errorf("read at the end: %v", err)
+	}
+	if _, err := d.ReadAt(buf, -1); err == nil {
+		t.Error("negative offset accepted")
 	}
 }
