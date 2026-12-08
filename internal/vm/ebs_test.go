@@ -106,3 +106,77 @@ func TestOpenAMIErrors(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func fakeEC2(t *testing.T, image string, blocks http.HandlerFunc) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("Action") == "DescribeImages" {
+			fmt.Fprint(w, `<DescribeImagesResponse><imagesSet><item>`+image+`</item></imagesSet></DescribeImagesResponse>`)
+			return
+		}
+		blocks(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	empty := filepath.Join(t.TempDir(), "none")
+	for k, v := range map[string]string{
+		"AWS_ACCESS_KEY_ID": "AKIDTEST", "AWS_SECRET_ACCESS_KEY": "secret", "AWS_REGION": "eu-west-1",
+		"AWS_ENDPOINT_URL": srv.URL, "AWS_CONFIG_FILE": empty, "AWS_SHARED_CREDENTIALS_FILE": empty,
+		"AWS_EC2_METADATA_DISABLED": "true", "AWS_MAX_ATTEMPTS": "1",
+	} {
+		t.Setenv(k, v)
+	}
+}
+
+func TestOpenAMIUnsupported(t *testing.T) {
+	fakeEC2(t, `<imageId>ami-0123</imageId><platform>windows</platform>`, http.NotFound)
+	if _, err := OpenAMI(context.Background(), AWSOptions{}, "ami-0123"); err == nil || !strings.Contains(err.Error(), "Windows AMI") {
+		t.Errorf("err = %v", err)
+	}
+	fakeEC2(t, `<imageId>ami-0123</imageId><rootDeviceName>/dev/sda1</rootDeviceName><blockDeviceMapping><item><deviceName>/dev/sda1</deviceName><virtualName>ephemeral0</virtualName></item></blockDeviceMapping>`, http.NotFound)
+	if _, err := OpenAMI(context.Background(), AWSOptions{}, "ami-0123"); err == nil || !strings.Contains(err.Error(), "no EBS snapshots") {
+		t.Errorf("err = %v", err)
+	}
+	fakeEC2(t, `<imageId>ami-0123</imageId><rootDeviceName>/dev/xvda</rootDeviceName><blockDeviceMapping><item><deviceName>/dev/xvda</deviceName><ebs><snapshotId>snap-0abc</snapshotId></ebs></item></blockDeviceMapping>`, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"not authorized"}`)
+	})
+	if _, err := OpenAMI(context.Background(), AWSOptions{}, "ami-0123"); err == nil || !strings.Contains(err.Error(), "ebs:ListSnapshotBlocks") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestSnapshotBlockErrors(t *testing.T) {
+	var calls atomic.Int64
+	fakeEC2(t, "", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/snapshots/snap-0abc/blocks" && r.URL.Query().Get("pageToken") == "":
+			json.NewEncoder(w).Encode(map[string]any{"BlockSize": 512 << 10, "VolumeSize": 1, "Blocks": []map[string]any{{"BlockIndex": 0, "BlockToken": "t0"}}, "NextToken": "p2"})
+		case r.URL.Path == "/snapshots/snap-0abc/blocks":
+			json.NewEncoder(w).Encode(map[string]any{"BlockSize": 512 << 10, "VolumeSize": 1, "Blocks": []map[string]any{{"BlockIndex": 1, "BlockToken": "t1"}}})
+		case r.URL.Path == "/snapshots/snap-0abc/blocks/0":
+			// Fails once, then succeeds.
+			if calls.Add(1) == 1 {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.Write(bytes.Repeat([]byte{7}, 100))
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(w, `{"message":"bad block"}`)
+		}
+	})
+	d, err := OpenSnapshot(context.Background(), AWSOptions{}, "snap-0abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 200)
+	if _, err := d.ReadAt(buf, 0); err != nil || buf[99] != 7 || buf[100] != 0 {
+		t.Errorf("block 0: %v %v", err, buf[98:102])
+	}
+	if _, err := d.ReadAt(buf, 512<<10); err == nil || !strings.Contains(err.Error(), "ebs:GetSnapshotBlock") {
+		t.Errorf("block 1: err = %v", err)
+	}
+	if _, err := d.ReadAt(buf, 5<<20); err != nil || buf[0] != 0 {
+		t.Errorf("unwritten block: %v", err)
+	}
+}
