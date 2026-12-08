@@ -6,7 +6,7 @@ $ ojo image [ref]
 
 Pulls an image reference (from any registry `docker pull` could reach — no Docker daemon required), reads its installed OS package database and the language packages installed in it, and checks those packages against [OSV.dev](https://osv.dev) — or, for Amazon Linux, against Amazon's own security advisories.
 
-`--scanners` takes `vuln` (the default) and `license`, which checks package licenses against your [license policy](../scanner/license.md). `ojo image --scanners license` works even on distributions ojo has no advisories for. Secret, misconfiguration, and SAST scanning of image contents aren't supported (see [Roadmap](../../roadmap.md)).
+`--scanners` takes `vuln` (the default), `license`, which checks package licenses against your [license policy](../scanner/license.md), [`secret`](#secrets) and [`signature`](#signatures-and-provenance). `ojo image --scanners license` works even on distributions ojo has no advisories for. Misconfiguration and SAST scanning of image contents aren't supported (see [Roadmap](../../roadmap.md)). To scan a virtual machine disk, AMI or EBS snapshot the same way, use [`ojo vm`](virtual-machine.md).
 
 ## Supported package managers
 

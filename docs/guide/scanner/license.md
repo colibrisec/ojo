@@ -1,6 +1,6 @@
 # Scanner: License
 
-Checks the licenses of your dependencies against a policy. Off by default; enable it with `--scanners license` on `ojo fs`, `ojo image`, or `ojo sbom`. Without a policy in `.ojo.yaml`, the [default policy](#default-policy) reports copyleft licenses.
+Checks the licenses of your dependencies against a policy. Off by default; enable it with `--scanners license` on `ojo fs`, `ojo image`, `ojo vm`, or `ojo sbom`. Without a policy in `.ojo.yaml`, the [default policy](#default-policy) reports copyleft licenses.
 
 ```yaml
 # .ojo.yaml

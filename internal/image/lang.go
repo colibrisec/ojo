@@ -1,7 +1,6 @@
 package image
 
 import (
-	"archive/tar"
 	"archive/zip"
 	"bufio"
 	"bytes"
@@ -38,7 +37,7 @@ var (
 
 // langPackages reads the language packages one image file declares, or
 // returns ok=false if the file isn't one this reader handles.
-func langPackages(name string, hdr *tar.Header, r io.Reader) ([]model.Package, bool) {
+func langPackages(name string, mode, size int64, r io.Reader) ([]model.Package, bool) {
 	switch {
 	case pyMetaRe.MatchString(name):
 		data, err := io.ReadAll(io.LimitReader(r, maxLangMetaSize))
@@ -66,13 +65,13 @@ func langPackages(name string, hdr *tar.Header, r io.Reader) ([]model.Package, b
 			return nil, true
 		}
 		return dotnetDeps(name, data), true
-	case jarRe.MatchString(name) && hdr.Size <= maxJARSize:
+	case jarRe.MatchString(name) && size <= maxJARSize:
 		data, err := io.ReadAll(r)
 		if err != nil {
 			return nil, true
 		}
 		return jarPackages(name, data, 0), true
-	case hdr.Mode&0o111 != 0 && hdr.Size > 1024 && hdr.Size <= maxBinarySize && !strings.Contains(path.Base(name), ".so"):
+	case isBinaryCandidate(name, mode, size):
 		head := make([]byte, 4)
 		if _, err := io.ReadFull(r, head); err != nil || !bytes.Equal(head, elfMagic) {
 			return nil, true
@@ -84,6 +83,21 @@ func langPackages(name string, hdr *tar.Header, r io.Reader) ([]model.Package, b
 		return goBinaryPackages(name, append(head, rest...)), true
 	}
 	return nil, false
+}
+
+// langWanted reports whether langPackages reads anything from a file.
+func langWanted(name string, mode, size int64) bool {
+	switch {
+	case pyMetaRe.MatchString(name), gemspecRe.MatchString(name), composerRe.MatchString(name), depsJSONRe.MatchString(name):
+		return true
+	case jarRe.MatchString(name):
+		return size <= maxJARSize
+	}
+	return isBinaryCandidate(name, mode, size)
+}
+
+func isBinaryCandidate(name string, mode, size int64) bool {
+	return mode&0o111 != 0 && size > 1024 && size <= maxBinarySize && !strings.Contains(path.Base(name), ".so")
 }
 
 // pythonPackage reads Name/Version/License from core metadata headers.

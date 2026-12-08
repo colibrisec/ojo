@@ -12,6 +12,7 @@ ojo is an open source security scanner for dependencies, secrets, misconfigurati
 ```console
 $ ojo fs .                    # dependency vulnerabilities in a repo
 $ ojo image python:3.14-slim  # OS and Node.js package vulnerabilities in a container image
+$ ojo vm ami-0abc1234def567890  # packages on a VM disk image, AMI or EBS snapshot
 $ ojo sbom bom.cdx.json       # vulnerabilities in the packages a CycloneDX or SPDX SBOM lists
 ```
 
