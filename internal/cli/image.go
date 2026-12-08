@@ -3,8 +3,10 @@ package cli
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
+	cdx "github.com/CycloneDX/cyclonedx-go"
 	"github.com/spf13/cobra"
 
 	"github.com/colibrisec/ojo/internal/alas"
@@ -19,22 +21,9 @@ import (
 )
 
 func imageCmd() *cobra.Command {
-	var format string
-	var configPath string
-	var ignoreFile string
+	var t packageTarget
 	var platform string
-	var cyclonedxVersion string
-	var kevFlag bool
-	var vexFile string
-	var sarifOmitSuppressed bool
-	var noLicenseLookup bool
-	var scanners string
-	var secretRulesFile string
 	var sigKey, certIdentity, certIdentityRe, certIssuer, certIssuerRe string
-	var failOn string
-	var off offlineOpts
-	var rev reviewOpts
-	var sev severityOpts
 
 	cmd := &cobra.Command{
 		Use:   "image [ref]",
@@ -42,37 +31,13 @@ func imageCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ref := args[0]
-
-			cfg, err := config.Load(configPath)
-			if err != nil {
-				return fmt.Errorf("loading config: %w", err)
-			}
-			off.resolve(cmd, cfg.Offline, cfg.DBDir)
-			if off.offline {
-				noLicenseLookup = true
-			}
-			failOnLevel, err := resolveFailOn(failOn, cmd.Flags().Changed("fail-on"), cfg.FailOn)
+			run, extra, err := t.prepare(cmd, "image", "signature")
 			if err != nil {
 				return err
 			}
-			if err := sev.resolve(cmd, cfg.Severity); err != nil {
-				return err
-			}
-			if cfg.Format != "" && !cmd.Flags().Changed("format") {
-				format = cfg.Format
-			}
-			sbomVersion, err := report.ParseCycloneDXVersion(cyclonedxVersion)
-			if err != nil {
-				return err
-			}
-			runSignature, rest := takeScanner(scanners, "signature")
-			runSecret, rest := takeScanner(rest, "secret")
-			runVuln, runLicense, err := packageScanners("image", rest)
-			if err != nil {
-				return fmt.Errorf("%w (ojo image also takes secret and signature)", err)
-			}
-			opts := image.Options{Platform: platform}
-			if runSignature {
+			opts := run.opts
+			opts.Platform = platform
+			if extra["signature"] {
 				pol := &image.SignaturePolicy{
 					Identity: certIdentity, IdentityRegexp: certIdentityRe,
 					Issuer: certIssuer, IssuerRegexp: certIssuerRe,
@@ -87,83 +52,147 @@ func imageCmd() *cobra.Command {
 			} else if sigKey != "" || certIdentity != "" || certIdentityRe != "" || certIssuer != "" || certIssuerRe != "" {
 				return fmt.Errorf("--signature-key and --certificate-* need --scanners signature")
 			}
-			if runSecret {
-				var extra []secret.Rule
-				if secretRulesFile != "" {
-					if extra, err = secret.LoadRules(secretRulesFile); err != nil {
-						return fmt.Errorf("loading secret rules: %w", err)
-					}
-				}
-				rules, err := secret.Rules(extra)
-				if err != nil {
-					return err
-				}
-				opts.Secrets = func(path string, data []byte) []model.Issue { return secret.ScanContent(path, data, rules) }
-				opts.IsCandidate = secret.IsConfigFile
-			}
 			fmt.Fprintln(cmd.ErrOrStderr(), "Pulling and scanning image layers...")
 			res, err := imageScan(cmd.Context(), ref, opts)
 			if err != nil {
 				return err
 			}
-			pkgs, osLabel := res.Packages, res.OS
-			// Machine-readable formats fall through and emit an empty but
-			// well-formed document -- a plain-text line on stdout would
-			// break anything parsing it (e.g. a SARIF upload).
-			if len(pkgs) == 0 && len(res.Issues) == 0 && !isMachineFormat(format) {
-				fmt.Fprintln(cmd.OutOrStdout(), "No packages found.")
-				return nil
-			}
-
-			if format == "sbom" {
-				return report.SBOM(cmd.OutOrStdout(), withLicenses(cmd, pkgs, noLicenseLookup), sbomVersion)
-			}
-			if format == "spdx" {
-				return report.SPDX(cmd.OutOrStdout(), withLicenses(cmd, pkgs, noLicenseLookup), ref, Version, time.Now())
-			}
-
-			var findings []model.Finding
-			if runVuln {
-				if distro := image.WithoutAdvisories(pkgs); distro != "" {
-					return fmt.Errorf("%s: ojo has no advisories for %q, so its OS packages can't be checked for vulnerabilities (-f sbom still lists them, and --scanners license still checks them)", ref, distro)
-				}
-				findings, err = imageVulns(cmd, &off, pkgs)
-				if err != nil {
-					return err
-				}
-			}
-			issues := res.Issues
-			if runLicense {
-				issues = append(issues, checkLicenses(cmd, pkgs, cfg.License, noLicenseLookup)...)
-			}
-			return writeFindings(cmd, fmt.Sprintf("%s (%s)", ref, osLabel), findings, issues, findingsOutput{
-				format: format, ignoreFile: ignoreFile, vexFile: vexFile, kev: kevFlag, sarifOmitSuppressed: sarifOmitSuppressed, failOn: failOnLevel, offline: off.offline,
-				failOnSet: cmd.Flags().Changed("fail-on") || cfg.FailOn != "", cfg: cfg, rev: &rev, sev: &sev,
-			})
+			return t.report(cmd, run, ref, res)
 		},
 	}
 
-	cmd.Flags().StringVarP(&format, "format", "f", "table", "output format: table, json, sbom, spdx, sarif, vex")
-	cmd.Flags().StringVar(&scanners, "scanners", "vuln", "comma-separated scanners to run: vuln, license, secret, signature")
+	t.register(cmd, "comma-separated scanners to run: vuln, license, secret, signature")
 	cmd.Flags().StringVar(&sigKey, "signature-key", "", "with --scanners signature: path to a PEM public key the image must be signed with (cosign sign --key); default is keyless Sigstore verification")
 	cmd.Flags().StringVar(&certIdentity, "certificate-identity", "", "with --scanners signature: required signer identity (certificate SAN, e.g. an email or workflow URL), as cosign verify")
 	cmd.Flags().StringVar(&certIdentityRe, "certificate-identity-regexp", "", "with --scanners signature: regular expression the signer identity must match")
 	cmd.Flags().StringVar(&certIssuer, "certificate-oidc-issuer", "", "with --scanners signature: required OIDC issuer of the signer, e.g. https://token.actions.githubusercontent.com")
 	cmd.Flags().StringVar(&certIssuerRe, "certificate-oidc-issuer-regexp", "", "with --scanners signature: regular expression the OIDC issuer must match")
-	cmd.Flags().StringVar(&failOn, "fail-on", "any", failOnUsage)
-	sev.register(cmd)
-	cmd.Flags().StringVar(&secretRulesFile, "secret-rules-file", "", "path to a YAML file of additional secret rules (same shape as the built-in set), run alongside --scanners secret")
-	cmd.Flags().StringVar(&configPath, "config", "", "path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)")
-	cmd.Flags().StringVar(&ignoreFile, "ignore-file", "", "path to a .ojoignore file (default: .ojoignore in the current directory, if present)")
 	cmd.Flags().StringVar(&platform, "platform", "", "image platform to pull as os/arch, e.g. linux/arm64 (default: linux/amd64)")
-	cmd.Flags().StringVar(&cyclonedxVersion, "cyclonedx-version", "", "CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)")
-	cmd.Flags().BoolVar(&kevFlag, "kev", false, "flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code")
-	cmd.Flags().BoolVar(&sarifOmitSuppressed, "sarif-omit-suppressed", false, "omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions")
-	cmd.Flags().BoolVar(&noLicenseLookup, "no-license-lookup", false, noLicenseLookupUsage)
-	off.register(cmd)
-	rev.register(cmd)
-	cmd.Flags().StringVar(&vexFile, "vex-file", "", "path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)")
 	return cmd
+}
+
+// packageTarget holds the flags and reporting shared by the commands that
+// scan an installed system's packages: ojo image and ojo vm.
+type packageTarget struct {
+	format, configPath, ignoreFile, cyclonedxVersion, vexFile string
+	scanners, secretRulesFile, failOn                         string
+	kev, sarifOmitSuppressed, noLicenseLookup                 bool
+	off                                                       offlineOpts
+	rev                                                       reviewOpts
+	sev                                                       severityOpts
+}
+
+type targetRun struct {
+	cfg                 *config.Config
+	failOnLevel         string
+	sbomVersion         cdx.SpecVersion
+	runVuln, runLicense bool
+	opts                image.Options
+}
+
+func (t *packageTarget) register(cmd *cobra.Command, scannersUsage string) {
+	cmd.Flags().StringVarP(&t.format, "format", "f", "table", "output format: table, json, sbom, spdx, sarif, vex")
+	cmd.Flags().StringVar(&t.scanners, "scanners", "vuln", scannersUsage)
+	cmd.Flags().StringVar(&t.failOn, "fail-on", "any", failOnUsage)
+	t.sev.register(cmd)
+	cmd.Flags().StringVar(&t.secretRulesFile, "secret-rules-file", "", "path to a YAML file of additional secret rules (same shape as the built-in set), run alongside --scanners secret")
+	cmd.Flags().StringVar(&t.configPath, "config", "", "path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)")
+	cmd.Flags().StringVar(&t.ignoreFile, "ignore-file", "", "path to a .ojoignore file (default: .ojoignore in the current directory, if present)")
+	cmd.Flags().StringVar(&t.cyclonedxVersion, "cyclonedx-version", "", "CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)")
+	cmd.Flags().BoolVar(&t.kev, "kev", false, "flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code")
+	cmd.Flags().BoolVar(&t.sarifOmitSuppressed, "sarif-omit-suppressed", false, "omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions")
+	cmd.Flags().BoolVar(&t.noLicenseLookup, "no-license-lookup", false, noLicenseLookupUsage)
+	t.off.register(cmd)
+	t.rev.register(cmd)
+	cmd.Flags().StringVar(&t.vexFile, "vex-file", "", "path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)")
+}
+
+// prepare loads the config and resolves the shared flags. extra names the
+// scanners this command takes besides vuln, license and secret; the result
+// says which of them were asked for.
+func (t *packageTarget) prepare(cmd *cobra.Command, command string, extra ...string) (*targetRun, map[string]bool, error) {
+	cfg, err := config.Load(t.configPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("loading config: %w", err)
+	}
+	t.off.resolve(cmd, cfg.Offline, cfg.DBDir)
+	if t.off.offline {
+		t.noLicenseLookup = true
+	}
+	run := &targetRun{cfg: cfg}
+	run.failOnLevel, err = resolveFailOn(t.failOn, cmd.Flags().Changed("fail-on"), cfg.FailOn)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := t.sev.resolve(cmd, cfg.Severity); err != nil {
+		return nil, nil, err
+	}
+	if cfg.Format != "" && !cmd.Flags().Changed("format") {
+		t.format = cfg.Format
+	}
+	if run.sbomVersion, err = report.ParseCycloneDXVersion(t.cyclonedxVersion); err != nil {
+		return nil, nil, err
+	}
+	asked := map[string]bool{}
+	rest := t.scanners
+	for _, name := range append([]string{"secret"}, extra...) {
+		asked[name], rest = takeScanner(rest, name)
+	}
+	run.runVuln, run.runLicense, err = packageScanners(command, rest)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w (ojo %s also takes %s)", err, command, strings.Join(append([]string{"secret"}, extra...), " and "))
+	}
+	if asked["secret"] {
+		var rules []secret.Rule
+		if t.secretRulesFile != "" {
+			if rules, err = secret.LoadRules(t.secretRulesFile); err != nil {
+				return nil, nil, fmt.Errorf("loading secret rules: %w", err)
+			}
+		}
+		if rules, err = secret.Rules(rules); err != nil {
+			return nil, nil, err
+		}
+		run.opts.Secrets = func(path string, data []byte) []model.Issue { return secret.ScanContent(path, data, rules) }
+		run.opts.IsCandidate = secret.IsConfigFile
+	}
+	return run, asked, nil
+}
+
+// report checks what a scan found and writes it in the requested format.
+func (t *packageTarget) report(cmd *cobra.Command, run *targetRun, ref string, res image.Result) error {
+	pkgs := res.Packages
+	// Machine-readable formats fall through and emit an empty but
+	// well-formed document -- a plain-text line on stdout would
+	// break anything parsing it (e.g. a SARIF upload).
+	if len(pkgs) == 0 && len(res.Issues) == 0 && !isMachineFormat(t.format) {
+		fmt.Fprintln(cmd.OutOrStdout(), "No packages found.")
+		return nil
+	}
+	switch t.format {
+	case "sbom":
+		return report.SBOM(cmd.OutOrStdout(), withLicenses(cmd, pkgs, t.noLicenseLookup), run.sbomVersion)
+	case "spdx":
+		return report.SPDX(cmd.OutOrStdout(), withLicenses(cmd, pkgs, t.noLicenseLookup), ref, Version, time.Now())
+	}
+
+	var findings []model.Finding
+	if run.runVuln {
+		if distro := image.WithoutAdvisories(pkgs); distro != "" {
+			return fmt.Errorf("%s: ojo has no advisories for %q, so its OS packages can't be checked for vulnerabilities (-f sbom still lists them, and --scanners license still checks them)", ref, distro)
+		}
+		var err error
+		if findings, err = imageVulns(cmd, &t.off, pkgs); err != nil {
+			return err
+		}
+	}
+	issues := res.Issues
+	if run.runLicense {
+		issues = append(issues, checkLicenses(cmd, pkgs, run.cfg.License, t.noLicenseLookup)...)
+	}
+	return writeFindings(cmd, fmt.Sprintf("%s (%s)", ref, res.OS), findings, issues, findingsOutput{
+		format: t.format, ignoreFile: t.ignoreFile, vexFile: t.vexFile, kev: t.kev, sarifOmitSuppressed: t.sarifOmitSuppressed, failOn: run.failOnLevel, offline: t.off.offline,
+		failOnSet: cmd.Flags().Changed("fail-on") || run.cfg.FailOn != "", cfg: run.cfg, rev: &t.rev, sev: &t.sev,
+	})
 }
 
 // imageVulns checks an image's packages against the advisories that cover

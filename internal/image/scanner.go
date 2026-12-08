@@ -80,7 +80,10 @@ func scanFS(r io.Reader, ref string) ([]model.Package, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("reading image filesystem: %w", err)
 	}
+	return files.packages(ref)
+}
 
+func (files *imageFiles) packages(ref string) ([]model.Package, string, error) {
 	info := parseOSRelease(files.osRelease)
 	eco := osEcosystem(info)
 	if eco == "" {
@@ -95,6 +98,7 @@ func scanFS(r io.Reader, ref string) ([]model.Package, string, error) {
 	osLabel := strings.TrimSpace(info["ID"] + " " + info["VERSION_ID"])
 
 	var pkgs []model.Package
+	var err error
 	switch {
 	case files.apkDB != nil:
 		pkgs = parseApk(files.apkDB, eco)
@@ -175,52 +179,75 @@ func readImageFS(tr *tar.Reader) (imageFiles, error) {
 		if err != nil {
 			return imageFiles{}, err
 		}
-		name := cleanPath(hdr.Name)
-		switch name {
-		case "etc/os-release", "usr/lib/os-release":
-			if b, err := io.ReadAll(tr); err == nil && len(b) > 0 {
-				files.osRelease = b
-			}
-		case "lib/apk/db/installed":
-			files.apkDB, _ = io.ReadAll(tr)
-		case "var/lib/dpkg/status":
-			files.dpkgStatus, _ = io.ReadAll(tr)
-		default:
-			if hdr.Typeflag != tar.TypeReg {
-				continue
-			}
-			if rpmDBPaths[name] {
-				if b, err := io.ReadAll(io.LimitReader(tr, maxRPMDBSize)); err == nil && len(b) > 0 {
-					files.rpmDB = b
-				}
-				continue
-			}
-			if pkg, ok := dpkgCopyrightPackage(name); ok {
-				if b, err := io.ReadAll(io.LimitReader(tr, maxCopyrightSize)); err == nil {
-					if l := dpkgCopyrightLicense(b); l != "" {
-						if files.dpkgLicenses == nil {
-							files.dpkgLicenses = map[string]string{}
-						}
-						files.dpkgLicenses[pkg] = l
-					}
-				}
-				continue
-			}
-			if pkgs, ok := langPackages(name, hdr, tr); ok {
-				files.lang = append(files.lang, pkgs...)
-				continue
-			}
-			if !nodePackageJSONRe.MatchString(name) {
-				continue
-			}
-			if b, err := io.ReadAll(io.LimitReader(tr, maxPackageJSONSize)); err == nil {
-				if pkg, ok := nodePackage(name, b); ok {
-					files.npm = append(files.npm, pkg)
-				}
-			}
-		}
+		files.add(cleanPath(hdr.Name), hdr.Typeflag == tar.TypeReg, hdr.Mode, hdr.Size, tr)
 	}
 	return files, nil
+}
+
+// wanted reports whether add reads anything from a regular file.
+func (files *imageFiles) wanted(name string, mode, size int64) bool {
+	switch {
+	case osFilePaths[name], rpmDBPaths[name], nodePackageJSONRe.MatchString(name):
+		return true
+	}
+	if _, ok := dpkgCopyrightPackage(name); ok {
+		return true
+	}
+	return langWanted(name, mode, size)
+}
+
+var osFilePaths = map[string]bool{
+	"etc/os-release": true, "usr/lib/os-release": true,
+	"lib/apk/db/installed": true, "var/lib/dpkg/status": true,
+}
+
+// add reads the package metadata one image file holds.
+func (files *imageFiles) add(name string, regular bool, mode, size int64, r io.Reader) {
+	switch name {
+	case "etc/os-release", "usr/lib/os-release":
+		if b, err := io.ReadAll(r); err == nil && len(b) > 0 {
+			files.osRelease = b
+		}
+		return
+	case "lib/apk/db/installed":
+		files.apkDB, _ = io.ReadAll(r)
+		return
+	case "var/lib/dpkg/status":
+		files.dpkgStatus, _ = io.ReadAll(r)
+		return
+	}
+	if !regular {
+		return
+	}
+	if rpmDBPaths[name] {
+		if b, err := io.ReadAll(io.LimitReader(r, maxRPMDBSize)); err == nil && len(b) > 0 {
+			files.rpmDB = b
+		}
+		return
+	}
+	if pkg, ok := dpkgCopyrightPackage(name); ok {
+		if b, err := io.ReadAll(io.LimitReader(r, maxCopyrightSize)); err == nil {
+			if l := dpkgCopyrightLicense(b); l != "" {
+				if files.dpkgLicenses == nil {
+					files.dpkgLicenses = map[string]string{}
+				}
+				files.dpkgLicenses[pkg] = l
+			}
+		}
+		return
+	}
+	if pkgs, ok := langPackages(name, mode, size, r); ok {
+		files.lang = append(files.lang, pkgs...)
+		return
+	}
+	if !nodePackageJSONRe.MatchString(name) {
+		return
+	}
+	if b, err := io.ReadAll(io.LimitReader(r, maxPackageJSONSize)); err == nil {
+		if pkg, ok := nodePackage(name, b); ok {
+			files.npm = append(files.npm, pkg)
+		}
+	}
 }
 
 func cleanPath(name string) string {

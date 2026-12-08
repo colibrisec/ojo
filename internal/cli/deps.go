@@ -18,6 +18,7 @@ var (
 	osvScan   = osv.Scan
 	alasScan  = alas.Scan
 	imageScan = image.Scan
+	vmOpen    = openVMTarget
 	kevLoad   = kev.Load
 
 	licenseLookup = license.Lookup

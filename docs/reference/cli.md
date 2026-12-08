@@ -4,7 +4,7 @@
 $ ojo --help
 ojo is a security scanner for dependencies, secrets, misconfig, and code.
 
-Scanners (--scanners, comma-separated; ojo image takes vuln, license, secret and signature, ojo sbom vuln and license):
+Scanners (--scanners, comma-separated; ojo image takes vuln, license, secret and signature, ojo vm vuln, license and secret, ojo sbom vuln and license):
   vuln       known CVEs in dependency manifests (default)
   secret     hardcoded credentials, API keys, tokens
   misconfig  Dockerfile / Kubernetes / Terraform / CloudFormation / MCP / skill / APK misconfiguration
@@ -29,6 +29,7 @@ Examples:
   ojo fs -f sarif . > results.sarif
   ojo fs -g .
   ojo image python:3.14-slim
+  ojo vm ubuntu-24.04-server-cloudimg-amd64.img
   ojo sbom bom.cdx.json
 
 Available Commands:
@@ -39,6 +40,7 @@ Available Commands:
   image       Scan a container image for vulnerable packages, secrets, and signatures
   review      Record decisions about findings in .ojo/reviews.yaml
   sbom        Scan the packages listed in a CycloneDX or SPDX SBOM for vulnerabilities
+  vm          Scan a virtual machine disk image, AMI or EBS snapshot for vulnerable packages and secrets
 
 Flags:
   -h, --help      help for ojo
@@ -214,6 +216,48 @@ Flags:
 ### `--platform`
 
 Pulls the given `os/arch` platform of a multi-arch image, e.g. `--platform linux/arm64`. Default: `linux/amd64`.
+
+## `ojo vm`
+
+```
+Usage:
+  ojo vm [disk image | ami-ID | snap-ID]... [flags]
+
+Examples:
+  ojo vm ubuntu-24.04-server-cloudimg-amd64.img
+  ojo vm app-server.ova -f sbom
+  ojo vm ami-0abcdef1234567890 --region us-east-1 --scanners vuln,secret
+  ojo vm snap-0123456789abcdef0 -f json
+
+Flags:
+      --config string              path to a .ojo.yaml config file (default: .ojo.yaml in the current directory, if present)
+      --cyclonedx-version string   CycloneDX spec version for -f sbom output, e.g. 1.4 (default: latest)
+      --db-dir string              local vulnerability database directory for --offline (default: $OJO_DB_DIR, or ojo's cache directory)
+      --fail-on string             exit 1 only if a finding is at or above this severity: any (default), info, low, medium, high, critical, or none to always exit 0; findings with no severity count only at any (default "any")
+  -f, --format string              output format: table, json, sbom, spdx, sarif, vex (default "table")
+  -h, --help                       help for vm
+      --ignore-file string         path to a .ojoignore file (default: .ojoignore in the current directory, if present)
+      --kev                        flag findings whose CVE is in CISA's Known Exploited Vulnerabilities catalog (confirmed real-world exploitation); annotation only, doesn't affect exit code
+      --no-license-lookup          don't look up package licenses online (deps.dev, CocoaPods); only licenses found locally are used
+      --offline                    match against the local database written by 'ojo db update' and make no network requests (license, CocoaPods and KEV lookups use local data only)
+      --profile string             AWS shared config profile for AMIs and snapshots (default: AWS_PROFILE, else the default profile)
+      --region string              AWS region of the AMI or snapshot (default: AWS_REGION or the profile's region)
+      --reviews-file string        path to the reviews file (default: .ojo/reviews.yaml, or reviews: in .ojo.yaml); see ojo review
+      --sarif-omit-suppressed      omit results suppressed by .ojoignore or a VEX file from -f sarif output instead of marking them suppressed; for consumers such as GitHub code scanning that ignore SARIF suppressions
+      --scanners string            comma-separated scanners to run: vuln, license, secret (default "vuln")
+      --secret-rules-file string   path to a YAML file of additional secret rules (same shape as the built-in set), run alongside --scanners secret
+      --severity string            only report findings with these severities, comma-separated: critical, high, medium, low, info, unknown (default: all); also severity: in .ojo.yaml
+      --vex-file string            path to an OpenVEX document; suppresses findings its not_affected/fixed statements cover (matched by product purl and CVE/alias)
+      --write-baseline             record every current finding in the quality gate's baseline (gate.baseline in .ojo.yaml, default .ojo/baseline.json), so the gate counts only new ones
+```
+
+Each target is a VM disk image file (raw, VMDK, OVA, QCOW2, VHD, VHDX or VDI, detected from its contents), an AMI ID (`ami-…`) or an EBS snapshot ID (`snap-…`). Several targets are scanned as the disks of one machine. AMIs and snapshots are read through the EBS direct APIs; see [Virtual Machine](../guide/target/virtual-machine.md) for the formats, filesystems and AWS permissions.
+
+`--fail-on`, `--offline`, `--kev`, `--vex-file`/`-f vex`, `--ignore-file`, `--cyclonedx-version`, `--no-license-lookup`, and `--sarif-omit-suppressed` behave as described under [`ojo fs`](#ojo-fs). `--scanners` takes `vuln` (default), `license` and `secret`. Volumes ojo can't read (btrfs, LUKS, LVM thin volumes) and fstab entries whose filesystem isn't on the scanned disks are reported as warnings on stderr.
+
+### `--region`, `--profile`
+
+The AWS region and shared config profile for AMI and snapshot targets. Default: the usual AWS environment variables (`AWS_REGION`, `AWS_PROFILE`) and `~/.aws/config`.
 
 ## `ojo sbom`
 
